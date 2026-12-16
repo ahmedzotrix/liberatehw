@@ -1,0 +1,80 @@
+schema_version: "1.0"
+device:
+  id: escpos-thermal-printer
+  name: Standard ESC/POS Thermal Receipt Printer
+  vendor: Generic ESC/POS
+  model: POS-58 / POS-80
+  category: printer
+  description: Standard 58mm/80mm USB & Serial thermal printer paper feed, alignment, emphasis, and cut control
+  transport: serial_uart
+  fingerprint:
+    baud_rate: 9600
+handshake:
+  - name: initialize_printer
+    endpoint: "serial:tx"
+    tx_hex: "1B 40"
+    delay_ms: 20
+commands:
+  - id: set_alignment
+    name: Set Text Alignment
+    endpoint: "serial:tx"
+    frame_len: 3
+    template_hex: "1B 61 00"
+    constant_mask: [true, true, false]
+    fields:
+      - name: alignment
+        label: Text Alignment
+        offset: 2
+        kind:
+          type: enum
+          variants:
+            left: 0
+            center: 1
+            right: 2
+        default_value:
+          kind: enum
+          value: left
+  - id: set_emphasis
+    name: Set Bold Emphasis
+    endpoint: "serial:tx"
+    frame_len: 3
+    template_hex: "1B 45 00"
+    constant_mask: [true, true, false]
+    fields:
+      - name: bold
+        label: Bold Mode
+        offset: 2
+        kind:
+          type: bool
+          true_value: 1
+          false_value: 0
+        default_value:
+          kind: bool
+          value: false
+  - id: feed_lines
+    name: Feed Paper Lines
+    endpoint: "serial:tx"
+    frame_len: 3
+    template_hex: "1B 64 02"
+    constant_mask: [true, true, false]
+    fields:
+      - name: lines
+        label: Feed Lines
+        offset: 2
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 0
+        raw_max: 12
+        ui_min: 0.0
+        ui_max: 12.0
+        unit: lines
+        default_value:
+          kind: float
+          value: 2.0
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 200
+  forbidden_prefixes_hex: []

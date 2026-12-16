@@ -1,0 +1,88 @@
+schema_version: '1.0'
+device:
+  id: breezenet_lan_smart_ac
+  name: BreezeNet LAN Smart AC
+  vendor: Inferred
+  model: BN-AC900 LAN
+  category: climate
+  description: Automatically inferred by LiberateHW from 26 captured packets
+  transport: lan_udp
+  fingerprint: {}
+handshake: []
+commands:
+- id: set_state_1
+  name: 'Control State #1'
+  endpoint: udp:55443
+  frame_len: 8
+  template_hex: 7E 01 00 06 01 00 10 86
+  constant_mask:
+  - true
+  - true
+  - false
+  - false
+  - false
+  - false
+  - false
+  - false
+  fields:
+  - name: power
+    label: Power
+    offset: 2
+    kind:
+      type: bool
+      true_value: 1
+      false_value: 0
+    default_value:
+      kind: bool
+      value: false
+  - name: temperature_c
+    label: Temperature C
+    offset: 3
+    kind:
+      type: u_int
+      bytes: 1
+      endian: big
+    raw_min: 0
+    raw_max: 14
+    ui_min: 16.0
+    ui_max: 30.0
+    default_value:
+      kind: float
+      value: 22.0
+  - name: fan_speed
+    label: Fan Speed
+    offset: 4
+    kind:
+      type: enum
+      variants:
+        auto: 3
+        high: 2
+        low: 0
+        medium: 1
+    default_value:
+      kind: enum
+      value: medium
+  - name: swing
+    label: Swing
+    offset: 5
+    kind:
+      type: bool
+      true_value: 1
+      false_value: 0
+    default_value:
+      kind: bool
+      value: false
+  checksum:
+    algorithm:
+      kind: fletcher16
+    placement:
+      range_start: 0
+      trailer_bytes: 0
+      field_len: 2
+      endian: big
+  expected_ack_prefix_hex: 7E 81 00
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

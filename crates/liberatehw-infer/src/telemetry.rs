@@ -36,6 +36,7 @@ pub fn infer_telemetry_specs(rx_packets: &[&CapturedPacket]) -> Vec<TelemetrySpe
     }
 
     let mut specs = Vec::new();
+    let mut used_ids: HashSet<String> = HashSet::new();
     for (idx, ((endpoint, frame_len), pkts)) in by_ep_len.into_iter().enumerate() {
         let payloads: Vec<&[u8]> = pkts.iter().map(|p| p.payload.as_slice()).collect();
         let checksum_candidate = solve_checksum(&payloads).into_iter().next();
@@ -89,6 +90,7 @@ pub fn infer_telemetry_specs(rx_packets: &[&CapturedPacket]) -> Vec<TelemetrySpe
         metric_keys.dedup();
 
         let mut claimed = excluded;
+        let mut claimed_bits: HashSet<(usize, u8)> = HashSet::new();
         let mut fields = Vec::new();
 
         for key in metric_keys {
@@ -106,22 +108,44 @@ pub fn infer_telemetry_specs(rx_packets: &[&CapturedPacket]) -> Vec<TelemetrySpe
                 continue;
             }
 
-            if let Some(field) =
-                infer_telemetry_metric(&key, &samples, frame_len, &variable_cols, &claimed)
-            {
-                if !field.kind.is_bit_flag() {
-                    for b in field.offset..field.offset + field.kind.byte_len() {
-                        claimed.insert(b);
+            if let Some(field) = infer_telemetry_metric(
+                &key,
+                &samples,
+                frame_len,
+                &variable_cols,
+                &claimed,
+                &claimed_bits,
+            ) {
+                match field.kind {
+                    FieldKind::BitFlag { bit } => {
+                        claimed_bits.insert((field.offset, bit));
+                    }
+                    _ => {
+                        for b in field.offset..field.offset + field.kind.byte_len() {
+                            claimed.insert(b);
+                        }
                     }
                 }
                 fields.push(field);
             }
         }
 
-        let id = pkts
+        let base_id = pkts
             .first()
             .and_then(|p| p.action.as_ref().map(|a| slugify(&a.action_id)))
             .unwrap_or_else(|| format!("telemetry_{}", idx + 1));
+        let id = if used_ids.insert(base_id.clone()) {
+            base_id
+        } else {
+            let mut n = 2usize;
+            loop {
+                let cand = format!("{base_id}_{n}");
+                if used_ids.insert(cand.clone()) {
+                    break cand;
+                }
+                n += 1;
+            }
+        };
 
         specs.push(TelemetrySpec {
             id: id.clone(),
@@ -143,6 +167,7 @@ fn infer_telemetry_metric(
     frame_len: usize,
     variable_cols: &[usize],
     claimed: &HashSet<usize>,
+    claimed_bits: &HashSet<(usize, u8)>,
 ) -> Option<FieldSpec> {
     let ys: Vec<f64> = samples.iter().map(|(v, _)| *v).collect();
     let min_y = ys.iter().copied().fold(f64::INFINITY, f64::min);
@@ -161,6 +186,9 @@ fn infer_telemetry_metric(
                 continue;
             }
             for bit in 0u8..8 {
+                if claimed_bits.contains(&(col, bit)) {
+                    continue;
+                }
                 let mask = 1u8 << bit;
                 let exact = samples.iter().all(|(v, pkt)| {
                     let set = (pkt[col] & mask) != 0;
@@ -186,10 +214,12 @@ fn infer_telemetry_metric(
         }
     }
 
+    let bit_bytes: HashSet<usize> = claimed_bits.iter().map(|(c, _)| *c).collect();
+
     // Check 1-byte unsigned linear match: ui = scale * raw + offset
     let mut best_u8: Option<(usize, f64, f64, f64)> = None;
     for &col in variable_cols {
-        if claimed.contains(&col) {
+        if claimed.contains(&col) || bit_bytes.contains(&col) {
             continue;
         }
         let xs: Vec<f64> = samples.iter().map(|(_, p)| f64::from(p[col])).collect();
@@ -206,10 +236,14 @@ fn infer_telemetry_metric(
     let var_set: HashSet<usize> = variable_cols.iter().copied().collect();
     let mut best_u16: Option<(usize, Endianness, f64, f64, f64)> = None;
     for col in 0..frame_len.saturating_sub(1) {
-        if claimed.contains(&col) || claimed.contains(&(col + 1)) {
+        if claimed.contains(&col)
+            || claimed.contains(&(col + 1))
+            || bit_bytes.contains(&col)
+            || bit_bytes.contains(&(col + 1))
+        {
             continue;
         }
-        if !var_set.contains(&col) || !var_set.contains(&(col + 1)) {
+        if !var_set.contains(&col) && !var_set.contains(&(col + 1)) {
             continue;
         }
         for endian in [Endianness::Little, Endianness::Big] {

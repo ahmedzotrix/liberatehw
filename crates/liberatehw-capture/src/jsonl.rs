@@ -1,6 +1,7 @@
 use liberatehw_spec::TransportKind;
 use serde::Deserialize;
 
+use crate::pcap_usb::{MAX_CAPTURE_PACKETS, MAX_PACKET_BYTES};
 use crate::session::{ActionLabel, CaptureError, CaptureSession, Direction};
 
 #[derive(Debug, Deserialize)]
@@ -29,6 +30,12 @@ pub fn parse_jsonl(
     let mut session = CaptureSession::new("jsonl-import", device_name, transport);
 
     for (idx, raw_line) in input.lines().enumerate() {
+        if session.packets.len() >= MAX_CAPTURE_PACKETS {
+            session.warnings.push(format!(
+                "JSONL capture truncated at {MAX_CAPTURE_PACKETS} packet safety ceiling"
+            ));
+            break;
+        }
         let trimmed = raw_line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
@@ -54,14 +61,30 @@ pub fn parse_jsonl(
         let cleaned_hex: String = row
             .hex
             .split_whitespace()
-            .map(|t| t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t))
+            .map(|t| {
+                t.strip_prefix("0x")
+                    .or_else(|| t.strip_prefix("0X"))
+                    .unwrap_or(t)
+            })
             .collect();
         let payload = hex::decode(&cleaned_hex).map_err(|e| CaptureError::InvalidHex {
             line: line_no,
             message: e.to_string(),
         })?;
+        if payload.len() > MAX_PACKET_BYTES {
+            return Err(CaptureError::InvalidJsonLine {
+                line: line_no,
+                message: format!("payload exceeds {MAX_PACKET_BYTES} byte limit"),
+            });
+        }
 
-        session.push_packet(row.timestamp_us, direction, row.endpoint, payload, row.action);
+        session.push_packet(
+            row.timestamp_us,
+            direction,
+            row.endpoint,
+            payload,
+            row.action,
+        );
     }
 
     Ok(session)

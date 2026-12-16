@@ -135,7 +135,11 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
     let mut total_reencode_checked = 0usize;
 
     for cluster in clusters {
-        let payloads: Vec<&[u8]> = cluster.packets.iter().map(|p| p.payload.as_slice()).collect();
+        let payloads: Vec<&[u8]> = cluster
+            .packets
+            .iter()
+            .map(|p| p.payload.as_slice())
+            .collect();
 
         // Pick best checksum candidate: prefer endpoint-wide High-confidence candidate if it verifies 100%
         // on this cluster; otherwise fall back to cluster-local solver.
@@ -170,10 +174,14 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
             excluded.insert(c);
         }
 
-        // Separate constant vs variable columns.
+        // Separate constant vs variable columns (constant trailer delimiters stay locked too!).
         let mut constant_mask = vec![false; cluster.frame_len];
         let mut variable_cols = Vec::new();
         for col in 0..cluster.frame_len {
+            if trailer_cols.contains(&col) {
+                constant_mask[col] = true;
+                continue;
+            }
             if excluded.contains(&col) {
                 continue;
             }
@@ -186,8 +194,12 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
         }
 
         // Infer fields from labeled actions.
-        let mut inferred_fields =
-            infer_cluster_fields(&cluster.packets, cluster.frame_len, &variable_cols, &excluded);
+        let mut inferred_fields = infer_cluster_fields(
+            &cluster.packets,
+            cluster.frame_len,
+            &variable_cols,
+            &excluded,
+        );
 
         // Append SequenceCounter fields explicitly so FrameCodec reproduces them.
         for &seq_col in &counter_cols {
@@ -276,7 +288,11 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
                         .map_or(Confidence::Low, |c| c.confidence),
                 )
             } else if trailer_cols.contains(&col) {
-                (ByteRole::Trailer, Some("trailer".to_string()), Confidence::High)
+                (
+                    ByteRole::Trailer,
+                    Some("trailer".to_string()),
+                    Confidence::High,
+                )
             } else if counter_cols.contains(&col) {
                 (
                     ByteRole::SequenceCounter,
@@ -403,7 +419,11 @@ fn infer_cluster_ack_prefix(
 ) -> Option<String> {
     let mut acks: Vec<&[u8]> = Vec::new();
     for pkt in cluster_packets {
-        if let Some(next) = session.packets.get(pkt.seq + 1)
+        let Some(pos) = session.packets.iter().position(|p| p.seq == pkt.seq) else {
+            continue;
+        };
+        if let Some(next_idx) = pos.checked_add(1)
+            && let Some(next) = session.packets.get(next_idx)
             && next.direction == Direction::DeviceToHost
             && !next.payload.is_empty()
         {
@@ -505,18 +525,26 @@ fn infer_category(
     let all_names: String = commands
         .iter()
         .flat_map(|c| c.fields.iter().map(|f| f.name.as_str()))
-        .chain(telemetry.iter().flat_map(|t| t.fields.iter().map(|f| f.name.as_str())))
+        .chain(
+            telemetry
+                .iter()
+                .flat_map(|t| t.fields.iter().map(|f| f.name.as_str())),
+        )
         .collect::<Vec<_>>()
         .join(" ");
 
-    if all_names.contains("color") || all_names.contains("brightness") || all_names.contains("kelvin")
+    if all_names.contains("color")
+        || all_names.contains("brightness")
+        || all_names.contains("kelvin")
     {
         DeviceCategory::Lighting
     } else if all_names.contains("temp") || all_names.contains("fan") {
         DeviceCategory::Climate
     } else if all_names.contains("weight") || all_names.contains("humidity") {
         DeviceCategory::Sensor
-    } else if all_names.contains("profile") || all_names.contains("macro") || all_names.contains("caps")
+    } else if all_names.contains("profile")
+        || all_names.contains("macro")
+        || all_names.contains("caps")
     {
         DeviceCategory::Input
     } else {

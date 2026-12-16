@@ -1,0 +1,365 @@
+export type Lang = "ar" | "en";
+
+export interface Translations {
+  appName: string;
+  ariaWorkspaceNav: string;
+  ariaStudioViews: string;
+  ariaLanguage: string;
+  navCapture: string;
+  navLab: string;
+  navController: string;
+  navCodegen: string;
+  navTwin: string;
+  activeDevice: string;
+  noDeviceLoaded: string;
+  statusEngineReady: string;
+  statusVerified: string;
+  statusUnverified: string;
+  // Capture page
+  captureTitle: string;
+  captureSubtitle: string;
+  simulatorsHeading: string;
+  simulatorsNote: string;
+  simulatorDescriptions: Record<string, string>;
+  runGuidedCapture: string;
+  capturing: string;
+  importHeading: string;
+  importNote: string;
+  chooseFile: string;
+  webHardwareHeading: string;
+  webHardwareNote: string;
+  connectWebBle: string;
+  connectWebUsb: string;
+  hostDevicesHeading: string;
+  usbDevicesLabel: string;
+  serialPortsLabel: string;
+  colVidPid: string;
+  colProduct: string;
+  usbPeripheralFallback: string;
+  noneDetected: string;
+  // Protocol Lab
+  labTitle: string;
+  labSubtitle: string;
+  emptyLabTitle: string;
+  emptyLabBody: string;
+  goToCapture: string;
+  metricReencode: string;
+  metricEntropy: string;
+  metricHandshake: string;
+  metricCommands: string;
+  heatmapHeading: string;
+  checksumLabel: string;
+  checksumNone: string;
+  roleConstant: string;
+  roleConstantShort: string;
+  roleVariable: string;
+  roleCounter: string;
+  roleChecksum: string;
+  roleTrailer: string;
+  hypothesesHeading: string;
+  colCommand: string;
+  colField: string;
+  colOffset: string;
+  colConfidence: string;
+  colRationale: string;
+  colAck: string;
+  badgeOk: string;
+  badgeFail: string;
+  verifyHeading: string;
+  verifyNote: string;
+  runVerifyBtn: string;
+  verifying: string;
+  yamlHeading: string;
+  copyYaml: string;
+  copied: string;
+  // Controller
+  controllerTitle: string;
+  controllerSubtitle: string;
+  sendCommand: string;
+  toggleOn: string;
+  toggleOff: string;
+  deviceStateHeading: string;
+  wireMonitorHeading: string;
+  telemetryHeading: string;
+  txLabel: string;
+  rxLabel: string;
+  // Codegen
+  codegenTitle: string;
+  codegenSubtitle: string;
+  filesLabel: string;
+  downloadZip: string;
+  copyCode: string;
+  compileAll: string;
+  // Twin & Registry
+  twinTitle: string;
+  twinSubtitle: string;
+  twinHeading: string;
+  twinNote: string;
+  startTwin: string;
+  stopTwin: string;
+  applyChaos: string;
+  sendProbe: string;
+  probeDropped: string;
+  latencyLabel: string;
+  dropRateLabel: string;
+  corruptRateLabel: string;
+  seedLabel: string;
+  bindAddrLabel: string;
+  registryHeading: string;
+  registrySearchPlaceholder: string;
+  colId: string;
+  colDevice: string;
+  colTransport: string;
+  colCommandsCount: string;
+  loadSpecBtn: string;
+}
+
+export const TRANSLATIONS: Record<Lang, Translations> = {
+  ar: {
+    appName: "LiberateHW Studio",
+    ariaWorkspaceNav: "التنقل في مساحة العمل",
+    ariaStudioViews: "شاشات الاستوديو",
+    ariaLanguage: "اختيار اللغة",
+    navCapture: "الالتقاط والاستكشاف",
+    navLab: "مختبر البروتوكول",
+    navController: "لوحة التحكم الحية",
+    navCodegen: "توليد الكود والتصدير",
+    navTwin: "التوأم الافتراضي والسجل",
+    activeDevice: "الجهاز النشط",
+    noDeviceLoaded: "لم يُحمَّل جهاز بعد",
+    statusEngineReady: "المحرك جاهز",
+    statusVerified: "تم التحقق الآمن",
+    statusUnverified: "بانتظار التحقق",
+    captureTitle: "الالتقاط الموجّه واستكشاف الأجهزة",
+    captureSubtitle:
+      "التقط حزم جهاز محاكى فوراً، أو استورد ملفات \u2066USBPcap\u2069 و \u2066Android btsnoop\u2069، أو اربط جهازاً حقيقياً عبر \u2066WebUSB\u2069 و \u2066WebBluetooth\u2069.",
+    simulatorsHeading: "أجهزة محاكاة مغلقة مدمجة (اختبار فوري)",
+    simulatorsNote:
+      "كل جهاز هنا يحمل بروتوكولاً ثنائياً مغلقاً وحقيقياً (\u2066CRC-16\u2069، \u2066XOR-8\u2069، \u2066Sum-8\u2069، \u2066Fletcher-16\u2069) يُعامَل كصندوق أسود بالكامل.",
+    simulatorDescriptions: {
+      "luminaglow-lamp":
+        "مصباح بلوتوث ذكي بمصافحة تهيئة من خطوتين، وأوامر منفصلة للطاقة والسطوع والألوان ودرجة الحرارة اللونية (\u2066u16 BE\u2069) محمي بـ \u2066CRC-16/MODBUS\u2069.",
+      "kryptonpad-kbd":
+        "لوحة مفاتيح ماكرو \u2066USB HID\u2069 بإطار حالة موحد من \u20668 B\u2069 مع عداد تسلسلي و\u20663\u2069 أعلام بتّية مضغوطة وقائمة ملفات تعريف و \u2066XOR-8\u2069.",
+      "aurascale-ble":
+        "ميزان بلوتوث ذكي يبث قراءات تليميتري فورية عبر \u2066BLE GATT\u2069 (الوزن بدقة \u20660.01 kg\u2069 والبطارية وعلم الاستقرار) محمية بـ \u2066Sum-8\u2069.",
+      "breezenet-ac":
+        "مكيف شبكة محلية \u2066LAN UDP\u2069 بترميز حرارة مزاح (\u206616..30 °C\u2069) وسرعات مروحة ومفتاح تأرجح محمي بخوارزمية \u2066Fletcher\u201116\u2069.",
+    },
+    runGuidedCapture: "بدء الالتقاط والاستنتاج",
+    capturing: "جارٍ التحليل...",
+    importHeading: "استيراد ملفات الالتقاط الحقيقية",
+    importNote:
+      "يدعم ملفات \u2066USBPcap\u2069 و \u2066Linux usbmon (.pcap)\u2069 و \u2066Android btsnoop_hci.log\u2069 و \u2066.hwcap\u2069 و \u2066.jsonl\u2069 مع فحص تلقائي لإنتروبيا التشفير.",
+    chooseFile: "اختيار ملف التقاط",
+    webHardwareHeading: "اتصال مباشر بالهاردوير من المتصفح",
+    webHardwareNote:
+      "اتصل بأجهزة حقيقية على جهازك عبر \u2066WebBluetooth\u2069 أو \u2066WebUSB\u2069 في \u2066Chrome\u2069 و \u2066Edge\u2069 بدون تنصيب تعريفات إضافية.",
+    connectWebBle: "فحص جهاز \u2066WebBluetooth\u2069",
+    connectWebUsb: "فحص جهاز \u2066WebUSB\u2069",
+    hostDevicesHeading: "المنافذ والأجهزة المتصلة حالياً بالنظام",
+    usbDevicesLabel: "أجهزة \u2066USB\u2069 المرصودة",
+    serialPortsLabel: "منافذ \u2066Serial / UART\u2069",
+    colVidPid: "معرّف \u2066VID:PID\u2069",
+    colProduct: "اسم الجهاز",
+    usbPeripheralFallback: "جهاز USB طرفي",
+    noneDetected: "لم يُرصد أي جهاز",
+    labTitle: "مختبر تحليل البروتوكول وخريطة البايتات",
+    labSubtitle:
+      "خريطة حرارية دلالية لكل بايت، كشف معادلات الـ \u2066Checksum\u2069 والإنتروبيا، وتحقق حي محمي بحارس \u2066Zero-Brick\u2069.",
+    emptyLabTitle: "لا يوجد بروتوكول محلَّل بعد",
+    emptyLabBody:
+      "انتقل إلى شاشة الالتقاط واختر أحد الأجهزة المحاكاة أو ارفع ملف التقاط لتشغيل محرك الاستنتاج الرياضي.",
+    goToCapture: "الانتقال للالتقاط",
+    metricReencode: "دقة إعادة التشفير",
+    metricEntropy: "إنتروبيا المتغيرات",
+    metricHandshake: "خطوات \u2066Handshake\u2069",
+    metricCommands: "الأوامر المستنتجة",
+    heatmapHeading: "خريطة البايتات الدلالية (\u2066Byte-Diff Heatmap\u2069)",
+    checksumLabel: "خوارزمية التحقق",
+    checksumNone: "غير مرصودة",
+    roleConstant: "ثابت (\u2066Header/Opcode\u2069)",
+    roleConstantShort: "ثابت",
+    roleVariable: "حقل متغيّر",
+    roleCounter: "عداد تسلسلي",
+    roleChecksum: "\u2066Checksum / CRC\u2069",
+    roleTrailer: "نهاية الإطار",
+    hypothesesHeading: "جدول الفرضيات المستنتجة ومبرراتها الرياضية",
+    colCommand: "الأمر",
+    colField: "الحقل",
+    colOffset: "الموضع",
+    colConfidence: "الثقة",
+    colRationale: "التحليل الرياضي",
+    colAck: "الاستجابة",
+    badgeOk: "ناجح",
+    badgeFail: "فشل",
+    verifyHeading: "التحقق الحي الآمن (\u2066Zero-Brick Active Verification\u2069)",
+    verifyNote:
+      "يختبر فقط قيماً وسطية داخل النطاق المرصود بعد تمرير كل حزمة على حارس منع أوامر \u2066DFU\u2069 و \u2066Bootloader\u2069.",
+    runVerifyBtn: "تشغيل التحقق الآمن",
+    verifying: "جارٍ التحقق...",
+    yamlHeading: "ملف المواصفات المعياري (\u2066.hwspec v1\u2069)",
+    copyYaml: "نسخ \u2066YAML\u2069",
+    copied: "تم النسخ",
+    controllerTitle: "لوحة التحكم المولَّدة تلقائياً",
+    controllerSubtitle:
+      "تُولَّد عناصر التحكم مباشرة من ملف \u2066.hwspec\u2069 وتُرسل الحزم بعد فحص حارس الأمان \u2066Zero-Brick\u2069 مع مراقبة السلك لحظياً.",
+    sendCommand: "إرسال الأمر للجهاز",
+    toggleOn: "تشغيل",
+    toggleOff: "إيقاف",
+    deviceStateHeading: "حالة السجلات الداخلية للجهاز",
+    wireMonitorHeading: "مراقب الحزم الثنائية الحي (\u2066TX / RX\u2069)",
+    telemetryHeading: "قراءات التليميتري المفكوكة",
+    txLabel: "إرسال \u2066TX\u2069",
+    rxLabel: "استجابة \u2066RX\u2069",
+    codegenTitle: "توليد الـ \u2066SDKs\u2069 وجسر \u2066Home Assistant\u2069",
+    codegenSubtitle:
+      "حوّل مواصفات \u2066.hwspec\u2069 بضغطة زر إلى مكتبات \u2066Python\u2069 و \u2066TypeScript\u2069 و \u2066Rust\u2069 وجسر \u2066Home Assistant MQTT\u2069 ومفكّك \u2066Wireshark Lua\u2069.",
+    filesLabel: "ملفات",
+    downloadZip: "تنزيل الحزمة الكاملة (\u2066ZIP\u2069)",
+    copyCode: "نسخ الكود",
+    compileAll: "إعادة التوليد",
+    twinTitle: "مختبر التوأم الافتراضي (\u2066.hwtwin\u2069) وسجل الأجهزة",
+    twinSubtitle:
+      "شغّل توأماً افتراضياً محلياً عبر \u2066UDP\u2069 للاختبار في \u2066CI\u2069 مع حقن أعطال حتمي (\u2066Chaos Injection\u2069)، وتصفّح سجل الأجهزة المفتوح.",
+    twinHeading: "توأم هاردوير افتراضي حي (\u2066UDP Stateful Twin\u2069)",
+    twinNote:
+      "يحاكي الحالة الداخلية للجهاز ويفرض الـ \u2066Handshake\u2069 والـ \u2066Checksum\u2069 مع إمكانية حقن التأخير وإسقاط الحزم ببذرة \u2066Seed\u2069 ثابتة.",
+    startTwin: "تشغيل التوأم الافتراضي",
+    stopTwin: "إيقاف التوأم",
+    applyChaos: "تحديث إعدادات \u2066Chaos\u2069",
+    sendProbe: "إرسال حزمة اختبار",
+    probeDropped: "(أُسقطت الحزمة / بلا رد)",
+    latencyLabel: "التأخير الاصطناعي (\u2066ms\u2069)",
+    dropRateLabel: "نسبة إسقاط الحزم",
+    corruptRateLabel: "نسبة تشويه \u2066Checksum\u2069",
+    seedLabel: "بذرة العشوائية (\u2066Seed\u2069)",
+    bindAddrLabel: "عنوان الاستماع",
+    registryHeading: "سجل الأجهزة المفتوح (\u2066Open .hwspec Registry\u2069)",
+    registrySearchPlaceholder: "ابحث بالاسم أو الشركة أو البروتوكول...",
+    colId: "المعرّف",
+    colDevice: "الجهاز",
+    colTransport: "البروتوكول",
+    colCommandsCount: "الأوامر",
+    loadSpecBtn: "تحميل في المختبر",
+  },
+  en: {
+    appName: "LiberateHW Studio",
+    ariaWorkspaceNav: "Workspace navigation",
+    ariaStudioViews: "Studio views",
+    ariaLanguage: "Language selector",
+    navCapture: "Capture & Discover",
+    navLab: "Protocol Lab",
+    navController: "Live Controller",
+    navCodegen: "Codegen & Export",
+    navTwin: "Virtual Twin & Registry",
+    activeDevice: "Active Device",
+    noDeviceLoaded: "No device loaded",
+    statusEngineReady: "Engine Ready",
+    statusVerified: "Safety Verified",
+    statusUnverified: "Unverified",
+    captureTitle: "Guided Capture & Device Discovery",
+    captureSubtitle:
+      "Run black-box inference on built-in proprietary simulators, import USBPcap / Android btsnoop captures, or connect directly via WebUSB / WebBluetooth.",
+    simulatorsHeading: "Built-In Proprietary Simulators (Instant Demo)",
+    simulatorsNote:
+      "Each simulator enforces a distinct closed binary protocol (CRC-16/MODBUS, XOR-8, Sum-8, Fletcher-16) treated as a 100% black box.",
+    simulatorDescriptions: {},
+    runGuidedCapture: "Capture & Infer",
+    capturing: "Analyzing...",
+    importHeading: "Import Real Hardware Captures",
+    importNote:
+      "Supports Windows USBPcap, Linux usbmon (.pcap), Android btsnoop_hci.log, .hwcap, and .jsonl with automatic Shannon entropy encryption detection.",
+    chooseFile: "Select Capture File",
+    webHardwareHeading: "Direct Browser Hardware Access",
+    webHardwareNote:
+      "Inspect real BLE GATT or USB devices directly in Chrome / Edge via WebBluetooth and WebUSB with zero OS driver setup.",
+    connectWebBle: "Scan WebBluetooth",
+    connectWebUsb: "Scan WebUSB",
+    hostDevicesHeading: "Connected Host Hardware Interfaces",
+    usbDevicesLabel: "Detected USB Devices",
+    serialPortsLabel: "Serial / UART Ports",
+    colVidPid: "VID:PID",
+    colProduct: "Product",
+    usbPeripheralFallback: "USB Peripheral",
+    noneDetected: "None detected",
+    labTitle: "Protocol Lab & Byte-Diff Analyzer",
+    labSubtitle:
+      "Semantic per-byte heatmap, deterministic checksum and entropy diagnostics, and Zero-Brick active verification.",
+    emptyLabTitle: "No inferred protocol loaded yet",
+    emptyLabBody:
+      "Open Capture & Discover to run a built-in proprietary device capture or import a PCAP / btsnoop file.",
+    goToCapture: "Go to Capture",
+    metricReencode: "Re-Encode Fidelity",
+    metricEntropy: "Variable Entropy",
+    metricHandshake: "Handshake Steps",
+    metricCommands: "Inferred Commands",
+    heatmapHeading: "Semantic Byte-Diff Heatmap",
+    checksumLabel: "Integrity Checksum",
+    checksumNone: "None detected",
+    roleConstant: "Constant (Header/Opcode)",
+    roleConstantShort: "const",
+    roleVariable: "Mutable Field",
+    roleCounter: "Sequence Counter",
+    roleChecksum: "Checksum / CRC",
+    roleTrailer: "Frame Trailer",
+    hypothesesHeading: "Inferred Field Hypotheses & Mathematical Rationale",
+    colCommand: "Command",
+    colField: "Field",
+    colOffset: "Offset",
+    colConfidence: "Confidence",
+    colRationale: "Mathematical Rationale",
+    colAck: "ACK",
+    badgeOk: "OK",
+    badgeFail: "FAIL",
+    verifyHeading: "Zero-Brick Active Verification",
+    verifyNote:
+      "Replays strictly interpolated mid-range values after checking every frame against DFU / Bootloader / constant-mask guardrails.",
+    runVerifyBtn: "Run Safe Verification",
+    verifying: "Verifying...",
+    yamlHeading: "Canonical Protocol Specification (.hwspec v1)",
+    copyYaml: "Copy YAML",
+    copied: "Copied",
+    controllerTitle: "Auto-Generated Live Controller",
+    controllerSubtitle:
+      "Controls are rendered dynamically from .hwspec, guarded by SafetyGuard, and streamed over the live binary bus.",
+    sendCommand: "Send Command",
+    toggleOn: "ON",
+    toggleOff: "OFF",
+    deviceStateHeading: "Live Device Register State",
+    wireMonitorHeading: "Live Binary Wire Monitor (TX / RX)",
+    telemetryHeading: "Decoded Telemetry Readings",
+    txLabel: "TX Frame",
+    rxLabel: "RX Reply",
+    codegenTitle: "Multi-Target SDK & Integration Compiler",
+    codegenSubtitle:
+      "Compile .hwspec into zero-dependency Python, TypeScript/WebBLE, Rust drivers, Home Assistant MQTT Auto-Discovery, and Wireshark Lua dissectors.",
+    filesLabel: "files",
+    downloadZip: "Download Full ZIP",
+    copyCode: "Copy Code",
+    compileAll: "Recompile",
+    twinTitle: "Virtual Hardware Twin (.hwtwin) & Registry",
+    twinSubtitle:
+      "Run a stateful localhost UDP virtual twin for CI testing with seeded Chaos Injection, and browse the open .hwspec registry.",
+    twinHeading: "Live Stateful UDP Virtual Twin",
+    twinNote:
+      "Enforces handshake & checksums, tracks device registers, and injects deterministic latency, packet drops, or checksum faults.",
+    startTwin: "Start Virtual Twin",
+    stopTwin: "Stop Twin",
+    applyChaos: "Apply Chaos Profile",
+    sendProbe: "Send Hex Probe",
+    probeDropped: "(dropped / no reply)",
+    latencyLabel: "Artificial Latency (ms)",
+    dropRateLabel: "Packet Drop Rate",
+    corruptRateLabel: "Checksum Corrupt Rate",
+    seedLabel: "Deterministic Seed",
+    bindAddrLabel: "Listening Socket",
+    registryHeading: "Open Community .hwspec Registry",
+    registrySearchPlaceholder: "Search by device name, vendor, or protocol...",
+    colId: "ID",
+    colDevice: "Device",
+    colTransport: "Transport",
+    colCommandsCount: "Commands",
+    loadSpecBtn: "Load into Studio",
+  },
+};

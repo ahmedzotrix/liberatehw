@@ -34,6 +34,10 @@ pub enum CodecError {
     NoMatchingTelemetry,
     #[error("checksum verification failed: expected {expected}, got {actual}")]
     InvalidChecksum { expected: String, actual: String },
+    #[error("field '{field}' received non-finite float value")]
+    NonFiniteFloat { field: String },
+    #[error("field '{field}' bit index {bit} out of range 0..=7")]
+    InvalidBitIndex { field: String, bit: u8 },
     #[error("invalid checksum placement for frame length {0}")]
     InvalidChecksumPlacement(usize),
 }
@@ -60,13 +64,30 @@ pub fn encode_command(
 
     let mut frame = decode_clean_hex(&cmd.template_hex)
         .ok_or_else(|| CodecError::InvalidHex(cmd.template_hex.clone()))?;
-    if frame.len() < cmd.frame_len {
-        frame.resize(cmd.frame_len, 0);
+    if cmd.frame_len == 0 || cmd.frame_len > crate::validate::MAX_FRAME_LEN {
+        return Err(CodecError::FrameTooShort {
+            required: 1,
+            actual: cmd.frame_len,
+        });
     }
+    frame.resize(cmd.frame_len, 0);
 
     for field in &cmd.fields {
         match &field.kind {
             FieldKind::SequenceCounter { bytes, endian } => {
+                let needed = field
+                    .offset
+                    .checked_add(*bytes)
+                    .ok_or(CodecError::FrameTooShort {
+                        required: usize::MAX,
+                        actual: frame.len(),
+                    })?;
+                if frame.len() < needed {
+                    return Err(CodecError::FrameTooShort {
+                        required: needed,
+                        actual: frame.len(),
+                    });
+                }
                 let counter_val = match values.get(&field.name) {
                     Some(FieldValue::UInt(v)) => *v,
                     Some(FieldValue::Int(v)) => *v as u64,
@@ -164,7 +185,14 @@ pub fn encode_telemetry(
 
     let prefix = decode_clean_hex(&tel.match_prefix_hex)
         .ok_or_else(|| CodecError::InvalidHex(tel.match_prefix_hex.clone()))?;
-    let mut frame = vec![0u8; tel.min_len.max(prefix.len())];
+    let target_len = tel.min_len.max(prefix.len());
+    if target_len == 0 || target_len > crate::validate::MAX_FRAME_LEN {
+        return Err(CodecError::FrameTooShort {
+            required: 1,
+            actual: target_len,
+        });
+    }
+    let mut frame = vec![0u8; target_len];
     frame[..prefix.len()].copy_from_slice(&prefix);
 
     for field in &tel.fields {
@@ -230,7 +258,14 @@ fn check_raw_bounds(field: &FieldSpec, raw_val: i64) -> Result<(), CodecError> {
 }
 
 fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Result<(), CodecError> {
-    let needed = field.offset + field.kind.byte_len();
+    let needed =
+        field
+            .offset
+            .checked_add(field.kind.byte_len())
+            .ok_or(CodecError::FrameTooShort {
+                required: usize::MAX,
+                actual: frame.len(),
+            })?;
     if frame.len() < needed {
         return Err(CodecError::FrameTooShort {
             required: needed,
@@ -238,19 +273,36 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
         });
     }
 
+    if let FieldValue::Float(v) = value
+        && !v.is_finite()
+    {
+        return Err(CodecError::NonFiniteFloat {
+            field: field.name.clone(),
+        });
+    }
+
     match &field.kind {
         FieldKind::UInt { bytes, endian } => {
             let raw = match value {
                 FieldValue::UInt(v) => {
-                    if field.ui_min.is_some() || field.scale.is_some() || field.value_offset.is_some()
+                    if field.ui_min.is_some()
+                        || field.scale.is_some()
+                        || field.value_offset.is_some()
                     {
                         ui_to_raw(field, *v as f64)
                     } else {
-                        *v as i64
+                        i64::try_from(*v).map_err(|_| CodecError::OutOfRange {
+                            field: field.name.clone(),
+                            value: i64::MAX,
+                            min: 0,
+                            max: i64::MAX,
+                        })?
                     }
                 }
                 FieldValue::Int(v) => {
-                    if field.ui_min.is_some() || field.scale.is_some() || field.value_offset.is_some()
+                    if field.ui_min.is_some()
+                        || field.scale.is_some()
+                        || field.value_offset.is_some()
                     {
                         ui_to_raw(field, *v as f64)
                     } else {
@@ -265,12 +317,22 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
                 }
             };
             check_raw_bounds(field, raw)?;
-            if raw < 0 {
+            let max_width_val: i64 = match *bytes {
+                1 => i64::from(u8::MAX),
+                2 => i64::from(u16::MAX),
+                4 => i64::from(u32::MAX),
+                _ => {
+                    return Err(CodecError::TypeMismatch {
+                        field: field.name.clone(),
+                    });
+                }
+            };
+            if raw < 0 || raw > max_width_val {
                 return Err(CodecError::OutOfRange {
                     field: field.name.clone(),
                     value: raw,
                     min: 0,
-                    max: i64::MAX,
+                    max: max_width_val,
                 });
             }
             write_uint(frame, field.offset, *bytes, *endian, raw as u64)?;
@@ -278,7 +340,9 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
         FieldKind::Int { bytes, endian } => {
             let raw = match value {
                 FieldValue::Int(v) => {
-                    if field.ui_min.is_some() || field.scale.is_some() || field.value_offset.is_some()
+                    if field.ui_min.is_some()
+                        || field.scale.is_some()
+                        || field.value_offset.is_some()
                     {
                         ui_to_raw(field, *v as f64)
                     } else {
@@ -294,6 +358,24 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
                 }
             };
             check_raw_bounds(field, raw)?;
+            let (min_w, max_w): (i64, i64) = match *bytes {
+                1 => (i64::from(i8::MIN), i64::from(i8::MAX)),
+                2 => (i64::from(i16::MIN), i64::from(i16::MAX)),
+                4 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+                _ => {
+                    return Err(CodecError::TypeMismatch {
+                        field: field.name.clone(),
+                    });
+                }
+            };
+            if raw < min_w || raw > max_w {
+                return Err(CodecError::OutOfRange {
+                    field: field.name.clone(),
+                    value: raw,
+                    min: min_w,
+                    max: max_w,
+                });
+            }
             write_int(frame, field.offset, *bytes, *endian, raw)?;
         }
         FieldKind::Bool {
@@ -311,6 +393,12 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
             frame[field.offset] = if b { *true_value } else { *false_value };
         }
         FieldKind::BitFlag { bit } => {
+            if *bit > 7 {
+                return Err(CodecError::InvalidBitIndex {
+                    field: field.name.clone(),
+                    bit: *bit,
+                });
+            }
             let b = match value {
                 FieldValue::Bool(v) => *v,
                 _ => {
@@ -335,12 +423,13 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
                     });
                 }
             };
-            let raw_byte = variants.get(variant_name).ok_or_else(|| {
-                CodecError::UnknownEnumVariant {
-                    field: field.name.clone(),
-                    variant: variant_name.clone(),
-                }
-            })?;
+            let raw_byte =
+                variants
+                    .get(variant_name)
+                    .ok_or_else(|| CodecError::UnknownEnumVariant {
+                        field: field.name.clone(),
+                        variant: variant_name.clone(),
+                    })?;
             frame[field.offset] = *raw_byte;
         }
         FieldKind::ColorRgb => {
@@ -374,7 +463,14 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
 }
 
 fn read_field(frame: &[u8], field: &FieldSpec) -> Result<FieldValue, CodecError> {
-    let needed = field.offset + field.kind.byte_len();
+    let needed =
+        field
+            .offset
+            .checked_add(field.kind.byte_len())
+            .ok_or(CodecError::FrameTooShort {
+                required: usize::MAX,
+                actual: frame.len(),
+            })?;
     if frame.len() < needed {
         return Err(CodecError::FrameTooShort {
             required: needed,
@@ -402,8 +498,18 @@ fn read_field(frame: &[u8], field: &FieldSpec) -> Result<FieldValue, CodecError>
                 Ok(FieldValue::Int(raw))
             }
         }
-        FieldKind::Bool { true_value, .. } => Ok(FieldValue::Bool(frame[field.offset] == *true_value)),
-        FieldKind::BitFlag { bit } => Ok(FieldValue::Bool((frame[field.offset] & (1u8 << *bit)) != 0)),
+        FieldKind::Bool { true_value, .. } => {
+            Ok(FieldValue::Bool(frame[field.offset] == *true_value))
+        }
+        FieldKind::BitFlag { bit } => {
+            if *bit > 7 {
+                return Err(CodecError::InvalidBitIndex {
+                    field: field.name.clone(),
+                    bit: *bit,
+                });
+            }
+            Ok(FieldValue::Bool((frame[field.offset] & (1u8 << *bit)) != 0))
+        }
         FieldKind::Enum { variants } => {
             let byte = frame[field.offset];
             if let Some((name, _)) = variants.iter().find(|(_, v)| **v == byte) {
@@ -574,6 +680,9 @@ fn apply_checksum(frame: &mut [u8], chk: &FrameChecksumSpec) -> Result<(), Codec
         &frame[chk.placement.range_start..field_start],
         chk.placement.endian,
     );
+    if computed.len() != chk.placement.field_len {
+        return Err(CodecError::InvalidChecksumPlacement(len));
+    }
     frame[field_start..field_start + chk.placement.field_len].copy_from_slice(&computed);
     Ok(())
 }

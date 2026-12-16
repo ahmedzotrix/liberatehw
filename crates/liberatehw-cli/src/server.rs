@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::extract::{DefaultBodyLimit, Query, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use liberatehw_capture::{CaptureSession, analyze_entropy};
+use liberatehw_codegen::sanitize::to_snake_ident;
 use liberatehw_codegen::{CodegenTarget, compile_spec};
 use liberatehw_infer::{InferError, infer_protocol};
 use liberatehw_registry::Registry;
@@ -26,14 +27,19 @@ use liberatehw_virtual::{
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::{Mutex, broadcast};
-use tower_http::cors::CorsLayer;
+use tokio::sync::{Mutex, Semaphore, broadcast};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::commands::load_capture_bytes_clean;
 
 #[derive(Embed)]
 #[folder = "../../ui/dist"]
 struct StudioAssets;
+
+/// Maximum base64 capture upload payload (16 MiB).
+const MAX_CAPTURE_IMPORT_BODY: usize = 16 * 1024 * 1024;
+/// Maximum concurrent WebSocket subscribers.
+const MAX_WS_CLIENTS: usize = 32;
 
 /// Real-time WebSocket bus event streamed to connected Studio clients.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,20 +53,29 @@ pub struct StreamEvent {
 
 pub struct AppState {
     pub registry_dir: PathBuf,
+    pub allow_lan_verify: bool,
     pub virtual_instances: Mutex<HashMap<String, Box<dyn VirtualDevice>>>,
     pub active_twin: Mutex<Option<TwinServerHandle>>,
     pub events_tx: broadcast::Sender<StreamEvent>,
+    pub ws_permits: Arc<Semaphore>,
 }
 
 impl AppState {
     #[must_use]
     pub fn new(registry_dir: PathBuf) -> Arc<Self> {
+        Self::with_options(registry_dir, false)
+    }
+
+    #[must_use]
+    pub fn with_options(registry_dir: PathBuf, allow_lan_verify: bool) -> Arc<Self> {
         let (events_tx, _) = broadcast::channel(256);
         Arc::new(Self {
             registry_dir,
+            allow_lan_verify,
             virtual_instances: Mutex::new(HashMap::new()),
             active_twin: Mutex::new(None),
             events_tx,
+            ws_permits: Arc::new(Semaphore::new(MAX_WS_CLIENTS)),
         })
     }
 
@@ -75,33 +90,57 @@ impl AppState {
     }
 }
 
-/// Builds the complete Axum router (REST API + WebSocket stream + embedded Studio SPA).
+fn is_allowed_origin(origin: &str) -> bool {
+    origin.starts_with("http://127.0.0.1:")
+        || origin.starts_with("http://localhost:")
+        || origin.starts_with("http://[::1]:")
+        || origin == "http://127.0.0.1"
+        || origin == "http://localhost"
+}
+
+/// Builds the complete Axum router (strict loopback CORS + REST API + WS + embedded Studio SPA).
 pub fn build_router(state: Arc<AppState>) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            origin.to_str().is_ok_and(is_allowed_origin)
+        }))
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([header::CONTENT_TYPE]);
+
     Router::new()
         .route("/api/health", get(api_health))
         .route("/api/devices/virtual", get(api_virtual_devices))
         .route("/api/devices/host", get(api_host_devices))
         .route("/api/registry", get(api_registry))
         .route("/api/capture/virtual", post(api_capture_virtual))
-        .route("/api/capture/import", post(api_capture_import))
+        .route(
+            "/api/capture/import",
+            post(api_capture_import).layer(DefaultBodyLimit::max(MAX_CAPTURE_IMPORT_BODY)),
+        )
         .route("/api/infer", post(api_infer))
         .route("/api/verify", post(api_verify))
         .route("/api/control/send", post(api_control_send))
         .route("/api/compile", post(api_compile))
         .route("/api/compile/zip", post(api_compile_zip))
+        .route("/api/twin/status", get(api_twin_status))
         .route("/api/twin/start", post(api_twin_start))
         .route("/api/twin/probe", post(api_twin_probe))
         .route("/api/twin/chaos", post(api_twin_chaos))
         .route("/api/twin/stop", post(api_twin_stop))
         .route("/ws/stream", get(ws_handler))
         .fallback(serve_embedded_ui)
-        .layer(CorsLayer::permissive())
+        .layer(cors)
         .with_state(state)
 }
 
 /// Starts the embedded Studio HTTP + WebSocket server.
-pub async fn serve(host: &str, port: u16, registry_dir: PathBuf) -> Result<()> {
-    let state = AppState::new(registry_dir);
+pub async fn serve(
+    host: &str,
+    port: u16,
+    registry_dir: PathBuf,
+    allow_lan_verify: bool,
+) -> Result<()> {
+    let state = AppState::with_options(registry_dir, allow_lan_verify);
     let app = build_router(state);
     let addr = format!("{host}:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -123,8 +162,14 @@ async fn api_virtual_devices() -> impl IntoResponse {
 }
 
 async fn api_host_devices() -> impl IntoResponse {
-    let usb = list_usb_devices().unwrap_or_default();
-    let serial = list_serial_ports().unwrap_or_default();
+    let (usb, serial) = tokio::task::spawn_blocking(|| {
+        (
+            list_usb_devices().unwrap_or_default(),
+            list_serial_ports().unwrap_or_default(),
+        )
+    })
+    .await
+    .unwrap_or_default();
     Json(json!({
         "usb": usb,
         "serial": serial
@@ -140,17 +185,30 @@ async fn api_registry(
     State(state): State<Arc<AppState>>,
     Query(params): Query<RegistryQuery>,
 ) -> impl IntoResponse {
-    match Registry::load_dir(&state.registry_dir) {
-        Ok(reg) => {
-            let list: Vec<_> = match params.q {
-                Some(ref q) if !q.trim().is_empty() => reg.search(q).into_iter().cloned().collect(),
-                _ => reg.entries().to_vec(),
+    let dir = state.registry_dir.clone();
+    let query = params.q.unwrap_or_default();
+    let loaded = tokio::task::spawn_blocking(move || Registry::load_dir(&dir)).await;
+
+    match loaded {
+        Ok(Ok(reg)) => {
+            let list: Vec<_> = if query.trim().is_empty() {
+                reg.entries().to_vec()
+            } else {
+                reg.search(&query).into_iter().cloned().collect()
             };
-            (StatusCode::OK, Json(json!({ "entries": list }))).into_response()
+            // Omit local host absolute filesystem paths from API responses.
+            let sanitized: Vec<_> = list
+                .into_iter()
+                .map(|mut e| {
+                    e.source_path = None;
+                    e
+                })
+                .collect();
+            (StatusCode::OK, Json(json!({ "entries": sanitized }))).into_response()
         }
-        Err(e) => (
+        Ok(Err(_)) | Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string() })),
+            Json(json!({ "error": "failed to load device registry" })),
         )
             .into_response(),
     }
@@ -238,20 +296,34 @@ async fn api_capture_import(Json(req): Json<ImportCaptureRequest>) -> impl IntoR
         }
     };
 
-    let session = match load_capture_bytes_clean(&bytes, &req.format, &req.filename, req.filter_device)
-    {
-        Ok(s) => s,
-        Err(e) => {
+    let parsed = tokio::task::spawn_blocking(move || {
+        let session =
+            load_capture_bytes_clean(&bytes, &req.format, &req.filename, req.filter_device)?;
+        let entropy = analyze_entropy(&session);
+        let inferred = infer_protocol(&session);
+        Ok::<_, anyhow::Error>((session, entropy, inferred))
+    })
+    .await;
+
+    let (session, entropy, inferred) = match parsed {
+        Ok(Ok(triple)) => triple,
+        Ok(Err(e)) => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": e.to_string() })),
             )
                 .into_response();
         }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "capture worker failed" })),
+            )
+                .into_response();
+        }
     };
 
-    let entropy = analyze_entropy(&session);
-    match infer_protocol(&session) {
+    match inferred {
         Ok(report) => {
             let spec_yaml = report.spec.to_yaml().unwrap_or_default();
             (
@@ -284,8 +356,9 @@ async fn api_capture_import(Json(req): Json<ImportCaptureRequest>) -> impl IntoR
 }
 
 async fn api_infer(Json(session): Json<CaptureSession>) -> impl IntoResponse {
-    match infer_protocol(&session) {
-        Ok(report) => {
+    let result = tokio::task::spawn_blocking(move || infer_protocol(&session)).await;
+    match result {
+        Ok(Ok(report)) => {
             let spec_yaml = report.spec.to_yaml().unwrap_or_default();
             (
                 StatusCode::OK,
@@ -293,7 +366,7 @@ async fn api_infer(Json(session): Json<CaptureSession>) -> impl IntoResponse {
             )
                 .into_response()
         }
-        Err(InferError::EncryptionDetected(rep)) => (
+        Ok(Err(InferError::EncryptionDetected(rep))) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({
                 "error_code": "encryption_detected",
@@ -302,9 +375,14 @@ async fn api_infer(Json(session): Json<CaptureSession>) -> impl IntoResponse {
             })),
         )
             .into_response(),
-        Err(e) => (
+        Ok(Err(e)) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "inference worker failed" })),
         )
             .into_response(),
     }
@@ -334,7 +412,16 @@ async fn api_verify(
         }
     };
 
-    let verifier = ActiveVerifier::new(SafetyPolicy::from_spec(&spec)).without_delays();
+    let policy = match SafetyPolicy::try_from_spec(&spec) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
 
     if let Some(vid) = req.virtual_device_id {
         let Some(dev) = create_builtin_device(&vid) else {
@@ -345,6 +432,8 @@ async fn api_verify(
                 .into_response();
         };
         let mut adapter = BoxedVirtualAdapter::new(dev);
+        // Delays skipped only for in-memory virtual simulators.
+        let verifier = ActiveVerifier::new(policy).without_delays();
         match verifier.verify(&mut adapter, &spec).await {
             Ok(report) => {
                 let device_state = adapter.device().state_snapshot();
@@ -364,16 +453,29 @@ async fn api_verify(
                 .into_response(),
         }
     } else if let Some(addr_str) = req.udp_addr {
-        let Ok(addr) = addr_str.parse() else {
+        let Ok(addr) = addr_str.parse::<std::net::SocketAddr>() else {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": "invalid UDP socket address" })),
             )
                 .into_response();
         };
+        if !addr.ip().is_loopback() && !state.allow_lan_verify {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "non-loopback UDP verification is blocked by default; restart with --allow-lan-verify to probe LAN hardware"
+                })),
+            )
+                .into_response();
+        }
+        // Real UDP targets strictly keep safety inter-probe rate-limiting delays.
+        let verifier = ActiveVerifier::new(policy);
         match LanUdpAdapter::connect(addr, Duration::from_secs(1)).await {
             Ok(mut adapter) => match verifier.verify(&mut adapter, &spec).await {
-                Ok(report) => (StatusCode::OK, Json(json!({ "verification": report }))).into_response(),
+                Ok(report) => {
+                    (StatusCode::OK, Json(json!({ "verification": report }))).into_response()
+                }
                 Err(e) => (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Json(json!({ "error": e.to_string() })),
@@ -440,8 +542,17 @@ async fn api_control_send(
         }
     };
 
-    // Always validate through Zero-Brick SafetyGuard before sending!
-    let guard = SafetyGuard::new(SafetyPolicy::from_spec(&spec));
+    let policy = match SafetyPolicy::try_from_spec(&spec) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error_code": "safety_violation", "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let guard = SafetyGuard::new(policy);
     if let Err(violation) = guard.validate_probe(cmd, &req.values, &tx_bytes) {
         return (
             StatusCode::FORBIDDEN,
@@ -460,9 +571,10 @@ async fn api_control_send(
         if !map.contains_key(&vid)
             && let Some(mut fresh) = create_builtin_device(&vid)
         {
-            // Auto-run spec handshake on freshly instantiated virtual device.
             for step in &spec.handshake {
-                if let Some(hs_bytes) = decode_clean_hex(&step.tx_hex) {
+                if let Some(hs_bytes) = decode_clean_hex(&step.tx_hex)
+                    && guard.validate_handshake_step(step, &hs_bytes).is_ok()
+                {
                     let _ = fresh.handle_tx(&step.endpoint, &hs_bytes);
                 }
             }
@@ -552,15 +664,17 @@ async fn api_compile_zip(Json(req): Json<CompileRequest>) -> impl IntoResponse {
 
     match bundle.to_zip_bytes() {
         Ok(bytes) => {
+            let safe_id = to_snake_ident(&spec.device.id);
             let mut resp = Response::new(axum::body::Body::from(bytes));
             resp.headers_mut().insert(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/zip"),
             );
-            let disp = format!(
-                "attachment; filename=\"{}-liberatehw.zip\"",
-                spec.device.id
+            resp.headers_mut().insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
             );
+            let disp = format!("attachment; filename=\"{safe_id}-liberatehw.zip\"");
             if let Ok(val) = HeaderValue::from_str(&disp) {
                 resp.headers_mut().insert(header::CONTENT_DISPOSITION, val);
             }
@@ -571,6 +685,24 @@ async fn api_compile_zip(Json(req): Json<CompileRequest>) -> impl IntoResponse {
             Json(json!({ "error": e.to_string() })),
         )
             .into_response(),
+    }
+}
+
+async fn api_twin_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let slot = state.active_twin.lock().await;
+    if let Some(handle) = slot.as_ref() {
+        let rt = handle.runtime.lock().await;
+        Json(json!({
+            "running": true,
+            "device_id": rt.spec().device.id,
+            "bind_addr": handle.local_addr.to_string(),
+            "metrics": rt.metrics(),
+            "state": rt.state()
+        }))
+    } else {
+        Json(json!({
+            "running": false
+        }))
     }
 }
 
@@ -723,25 +855,75 @@ async fn api_twin_stop(State(state): State<Arc<AppState>>) -> impl IntoResponse 
 }
 
 async fn ws_handler(
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws(socket, state))
+    if let Some(origin) = headers.get(header::ORIGIN)
+        && !origin.to_str().is_ok_and(is_allowed_origin)
+    {
+        return (StatusCode::FORBIDDEN, "WebSocket origin rejected").into_response();
+    }
+    let Ok(permit) = Arc::clone(&state.ws_permits).try_acquire_owned() else {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many WebSocket clients").into_response();
+    };
+    ws.on_upgrade(move |socket| handle_ws(socket, state, permit))
 }
 
-async fn handle_ws(mut socket: WebSocket, state: Arc<AppState>) {
+async fn handle_ws(
+    mut socket: WebSocket,
+    state: Arc<AppState>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+) {
     let mut rx = state.events_tx.subscribe();
-    while let Ok(evt) = rx.recv().await {
-        if let Ok(text) = serde_json::to_string(&evt)
-            && socket.send(Message::Text(text.into())).await.is_err()
-        {
-            break;
+    loop {
+        tokio::select! {
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Ping(payload))) => {
+                        if socket.send(Message::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+            evt = rx.recv() => {
+                match evt {
+                    Ok(ev) => {
+                        if let Ok(text) = serde_json::to_string(&ev)
+                            && socket.send(Message::Text(text.into())).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
         }
     }
 }
 
+fn apply_security_headers(resp: &mut Response) {
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    resp.headers_mut()
+        .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    resp.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+}
+
 async fn serve_embedded_ui(uri: Uri) -> impl IntoResponse {
     let raw_path = uri.path().trim_start_matches('/');
+    if raw_path.contains("..") || raw_path.contains('\\') {
+        return (StatusCode::BAD_REQUEST, "invalid path").into_response();
+    }
     let path = if raw_path.is_empty() {
         "index.html"
     } else {
@@ -754,16 +936,17 @@ async fn serve_embedded_ui(uri: Uri) -> impl IntoResponse {
         if let Ok(val) = HeaderValue::from_str(mime.as_ref()) {
             resp.headers_mut().insert(header::CONTENT_TYPE, val);
         }
+        apply_security_headers(&mut resp);
         return resp;
     }
 
-    // SPA client-side route fallback to index.html
     if let Some(index) = StudioAssets::get("index.html") {
         let mut resp = Response::new(axum::body::Body::from(index.data.into_owned()));
         resp.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("text/html; charset=utf-8"),
         );
+        apply_security_headers(&mut resp);
         return resp;
     }
 

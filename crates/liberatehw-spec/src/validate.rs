@@ -4,6 +4,9 @@ use thiserror::Error;
 
 use crate::schema::{CommandSpec, FieldKind, FieldSpec, FrameChecksumSpec, HWSPEC_VERSION, HwSpec};
 
+/// Maximum allowed frame length in bytes (prevents OOM allocations from untrusted specs).
+pub const MAX_FRAME_LEN: usize = 65_536;
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ValidationError {
     #[error("unsupported schema_version '{found}'; expected '{expected}'")]
@@ -14,6 +17,10 @@ pub enum ValidationError {
     DuplicateId { kind: String, id: String },
     #[error("invalid hex string in {context}: '{value}'")]
     InvalidHex { context: String, value: String },
+    #[error("{context}: frame length {frame_len} must be within 1..={MAX_FRAME_LEN}")]
+    InvalidFrameLength { context: String, frame_len: usize },
+    #[error("{context}: non-finite floating-point value in '{field}'")]
+    NonFiniteFloat { context: String, field: String },
     #[error("command '{command}': template length {template_len} != frame_len {frame_len}")]
     TemplateLengthMismatch {
         command: String,
@@ -97,11 +104,12 @@ pub fn validate_spec(spec: &HwSpec) -> Result<(), Vec<ValidationError>> {
 
     for (idx, step) in spec.handshake.iter().enumerate() {
         let ctx = format!("handshake[{idx}]");
-        if decode_clean_hex(&step.tx_hex).is_none() {
-            errors.push(ValidationError::InvalidHex {
+        match decode_clean_hex(&step.tx_hex) {
+            Some(bytes) if !bytes.is_empty() && bytes.len() <= MAX_FRAME_LEN => {}
+            _ => errors.push(ValidationError::InvalidHex {
                 context: format!("{ctx}.tx_hex"),
                 value: step.tx_hex.clone(),
-            });
+            }),
         }
         if let Some(rx) = &step.expected_rx_prefix_hex
             && decode_clean_hex(rx).is_none()
@@ -142,22 +150,30 @@ pub fn validate_spec(spec: &HwSpec) -> Result<(), Vec<ValidationError>> {
         }
 
         let ctx = format!("telemetry '{}'", tel.id);
+        if tel.min_len == 0 || tel.min_len > MAX_FRAME_LEN {
+            errors.push(ValidationError::InvalidFrameLength {
+                context: ctx.clone(),
+                frame_len: tel.min_len,
+            });
+        }
         if decode_clean_hex(&tel.match_prefix_hex).is_none() {
             errors.push(ValidationError::InvalidHex {
                 context: format!("{ctx}.match_prefix_hex"),
                 value: tel.match_prefix_hex.clone(),
             });
         }
-        let checksum_span = validate_checksum(&ctx, tel.min_len, tel.checksum.as_ref(), &mut errors);
+        let checksum_span =
+            validate_checksum(&ctx, tel.min_len, tel.checksum.as_ref(), &mut errors);
         validate_fields(&ctx, tel.min_len, &tel.fields, checksum_span, &mut errors);
     }
 
     for (idx, forbidden) in spec.safety.forbidden_prefixes_hex.iter().enumerate() {
-        if decode_clean_hex(forbidden).is_none() {
-            errors.push(ValidationError::InvalidHex {
+        match decode_clean_hex(forbidden) {
+            Some(b) if !b.is_empty() => {}
+            _ => errors.push(ValidationError::InvalidHex {
                 context: format!("safety.forbidden_prefixes_hex[{idx}]"),
                 value: forbidden.clone(),
-            });
+            }),
         }
     }
 
@@ -170,6 +186,12 @@ pub fn validate_spec(spec: &HwSpec) -> Result<(), Vec<ValidationError>> {
 
 fn validate_command(cmd: &CommandSpec, errors: &mut Vec<ValidationError>) {
     let ctx = format!("command '{}'", cmd.id);
+    if cmd.frame_len == 0 || cmd.frame_len > MAX_FRAME_LEN {
+        errors.push(ValidationError::InvalidFrameLength {
+            context: ctx.clone(),
+            frame_len: cmd.frame_len,
+        });
+    }
     match decode_clean_hex(&cmd.template_hex) {
         Some(bytes) => {
             if bytes.len() != cmd.frame_len {
@@ -223,7 +245,11 @@ fn validate_checksum(
         return None;
     }
 
-    let Some(suffix) = chk.placement.field_len.checked_add(chk.placement.trailer_bytes) else {
+    let Some(suffix) = chk
+        .placement
+        .field_len
+        .checked_add(chk.placement.trailer_bytes)
+    else {
         errors.push(ValidationError::InvalidChecksumPlacement {
             context: context.to_string(),
             frame_len,
@@ -305,6 +331,29 @@ fn validate_fields(
             FieldKind::Bool { .. } | FieldKind::ColorRgb => {}
         }
 
+        for (fname, fval) in [
+            ("ui_min", field.ui_min),
+            ("ui_max", field.ui_max),
+            ("scale", field.scale),
+            ("value_offset", field.value_offset),
+        ] {
+            if let Some(v) = fval
+                && !v.is_finite()
+            {
+                errors.push(ValidationError::NonFiniteFloat {
+                    context: context.to_string(),
+                    field: format!("{}.{fname}", field.name),
+                });
+            }
+        }
+        if let Some(crate::schema::FieldValue::Float(v)) = field.default_value
+            && !v.is_finite()
+        {
+            errors.push(ValidationError::NonFiniteFloat {
+                context: context.to_string(),
+                field: format!("{}.default_value", field.name),
+            });
+        }
         if let (Some(lo), Some(hi)) = (field.raw_min, field.raw_max)
             && lo > hi
         {
@@ -314,7 +363,7 @@ fn validate_fields(
             });
         }
         if let (Some(lo), Some(hi)) = (field.ui_min, field.ui_max)
-            && lo > hi
+            && (!lo.is_finite() || !hi.is_finite() || lo > hi)
         {
             errors.push(ValidationError::InvalidRange {
                 context: context.to_string(),
@@ -389,7 +438,11 @@ fn validate_fields(
 pub fn decode_clean_hex(input: &str) -> Option<Vec<u8>> {
     let cleaned: String = input
         .split_whitespace()
-        .map(|tok| tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")).unwrap_or(tok))
+        .map(|tok| {
+            tok.strip_prefix("0x")
+                .or_else(|| tok.strip_prefix("0X"))
+                .unwrap_or(tok)
+        })
         .collect();
     if cleaned.is_empty() {
         return Some(Vec::new());

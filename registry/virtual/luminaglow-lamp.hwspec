@@ -1,0 +1,189 @@
+schema_version: '1.0'
+device:
+  id: luminaglow_smart_rgb_lamp
+  name: LuminaGlow Smart RGB Lamp
+  vendor: Inferred
+  model: LG-100 BLE
+  category: lighting
+  description: Automatically inferred by LiberateHW from 34 captured packets
+  transport: ble_gatt
+  fingerprint: {}
+handshake:
+- name: handshake_hello
+  endpoint: 0000ffe1-0000-1000-8000-00805f9b34fb
+  tx_hex: AA 55 00 48 49
+  expected_rx_prefix_hex: AA 55 80 01
+  delay_ms: 20
+- name: handshake_ready
+  endpoint: 0000ffe1-0000-1000-8000-00805f9b34fb
+  tx_hex: AA 55 00 4F 4B
+  expected_rx_prefix_hex: AA 55 80 02
+  delay_ms: 20
+commands:
+- id: set_power
+  name: Set Power
+  endpoint: 0000ffe1-0000-1000-8000-00805f9b34fb
+  frame_len: 6
+  template_hex: AA 55 01 00 00 20
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  - false
+  fields:
+  - name: power
+    label: Power
+    offset: 3
+    kind:
+      type: bool
+      true_value: 1
+      false_value: 0
+    default_value:
+      kind: bool
+      value: false
+  checksum:
+    algorithm:
+      kind: crc16
+      name: CRC-16/MODBUS
+      poly: 32773
+      init: 65535
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 2
+      trailer_bytes: 0
+      field_len: 2
+      endian: little
+  expected_ack_prefix_hex: AA 55 81
+- id: set_brightness
+  name: Set Brightness
+  endpoint: 0000ffe1-0000-1000-8000-00805f9b34fb
+  frame_len: 6
+  template_hex: AA 55 02 00 00 D0
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  - false
+  fields:
+  - name: brightness
+    label: Brightness
+    offset: 3
+    kind:
+      type: u_int
+      bytes: 1
+      endian: big
+    raw_min: 0
+    raw_max: 255
+    ui_min: 0.0
+    ui_max: 100.0
+    default_value:
+      kind: float
+      value: 0.0
+  checksum:
+    algorithm:
+      kind: crc16
+      name: CRC-16/MODBUS
+      poly: 32773
+      init: 65535
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 2
+      trailer_bytes: 0
+      field_len: 2
+      endian: little
+  expected_ack_prefix_hex: AA 55 82
+- id: set_kelvin
+  name: Set Kelvin
+  endpoint: 0000ffe1-0000-1000-8000-00805f9b34fb
+  frame_len: 7
+  template_hex: AA 55 04 0A 8C 37 04
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  - false
+  - false
+  fields:
+  - name: kelvin
+    label: Kelvin
+    offset: 3
+    kind:
+      type: u_int
+      bytes: 2
+      endian: big
+    raw_min: 2700
+    raw_max: 6500
+    default_value:
+      kind: float
+      value: 2700.0
+  checksum:
+    algorithm:
+      kind: crc16
+      name: CRC-16/MODBUS
+      poly: 32773
+      init: 65535
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 2
+      trailer_bytes: 0
+      field_len: 2
+      endian: little
+  expected_ack_prefix_hex: AA 55 84
+- id: set_color
+  name: Set Color
+  endpoint: 0000ffe1-0000-1000-8000-00805f9b34fb
+  frame_len: 8
+  template_hex: AA 55 03 FF 00 00 30 50
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  - false
+  - false
+  - false
+  fields:
+  - name: color
+    label: Color
+    offset: 3
+    kind:
+      type: color_rgb
+    default_value:
+      kind: rgb
+      value:
+        r: 255
+        g: 0
+        b: 0
+  checksum:
+    algorithm:
+      kind: crc16
+      name: CRC-16/MODBUS
+      poly: 32773
+      init: 65535
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 2
+      trailer_bytes: 0
+      field_len: 2
+      endian: little
+  expected_ack_prefix_hex: AA 55 83
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

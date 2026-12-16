@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::guard::{SafetyGuard, SafetyPolicy, SafetyViolation};
-use crate::planner::generate_safe_probes;
+use crate::planner::generate_safe_probes_with_policy;
 
 #[derive(Debug, Error)]
 pub enum VerifyError {
@@ -70,18 +70,28 @@ impl ActiveVerifier {
         adapter: &mut T,
         spec: &HwSpec,
     ) -> Result<VerificationReport, VerifyError> {
-        let guard = SafetyGuard::new(self.policy.clone());
-        let plans = generate_safe_probes(spec)?;
+        if !self.policy.allow_active_probe || !spec.safety.allow_active_probe {
+            return Err(VerifyError::Safety(SafetyViolation::ProbingDisabled));
+        }
 
-        // Step 1: Run handshake steps first.
-        let mut hs_passed = 0usize;
+        let guard = SafetyGuard::new(self.policy.clone());
+        let plans = generate_safe_probes_with_policy(spec, &self.policy)?;
+
+        // Pre-validate EVERY handshake frame through SafetyGuard before sending a single byte!
+        let mut decoded_handshake = Vec::with_capacity(spec.handshake.len());
         for step in &spec.handshake {
-            let tx = decode_clean_hex(&step.tx_hex).ok_or_else(|| {
-                VerifyError::InvalidHandshakeHex {
+            let tx =
+                decode_clean_hex(&step.tx_hex).ok_or_else(|| VerifyError::InvalidHandshakeHex {
                     step: step.name.clone(),
                     hex: step.tx_hex.clone(),
-                }
-            })?;
+                })?;
+            guard.validate_handshake_step(step, &tx)?;
+            decoded_handshake.push((step, tx));
+        }
+
+        // Step 1: Run safety-verified handshake steps first.
+        let mut hs_passed = 0usize;
+        for (step, tx) in decoded_handshake {
             let rx = adapter.send(&step.endpoint, &tx).await?;
             let ok = match (&step.expected_rx_prefix_hex, &rx) {
                 (Some(expected_hex), Some(rx_bytes)) => decode_clean_hex(expected_hex)
@@ -134,7 +144,8 @@ impl ActiveVerifier {
 
         let total = outcomes.len();
         let hs_total = spec.handshake.len();
-        let verified = hs_passed == hs_total && passed == total;
+        let non_vacuous = spec.commands.is_empty() || total > 0;
+        let verified = non_vacuous && hs_passed == hs_total && passed == total;
 
         Ok(VerificationReport {
             device_id: spec.device.id.clone(),

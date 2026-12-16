@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,10 +17,10 @@ pub fn list_serial_ports() -> Result<Vec<String>, TransportError> {
         .collect())
 }
 
-/// Real Serial / UART hardware transport backed by `serial2`.
+/// Real Serial / UART hardware transport backed by `serial2` with `spawn_blocking` isolation.
 pub struct SerialAdapter {
     label: String,
-    port: SerialPort,
+    port: Arc<SerialPort>,
     seq: usize,
 }
 
@@ -30,7 +31,7 @@ impl SerialAdapter {
         port.set_write_timeout(timeout)?;
         Ok(Self {
             label: format!("serial://{path}@{baud_rate}"),
-            port,
+            port: Arc::new(port),
             seq: 0,
         })
     }
@@ -51,41 +52,64 @@ impl TransportAdapter for SerialAdapter {
         _endpoint: &str,
         payload: &[u8],
     ) -> Result<Option<Vec<u8>>, TransportError> {
-        self.port.write_all(payload)?;
-        let mut buf = vec![0u8; 1024];
-        match self.port.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                buf.truncate(n);
-                Ok(Some(buf))
+        let port = Arc::clone(&self.port);
+        let data = payload.to_vec();
+        tokio::task::spawn_blocking(move || {
+            port.write_all(&data)?;
+            let mut buf = vec![0u8; 1024];
+            match port.read(&mut buf) {
+                Ok(n) if n > 0 => {
+                    buf.truncate(n);
+                    Ok(Some(buf))
+                }
+                Ok(_) => Ok(None),
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(None),
+                Err(e) => Err(TransportError::Io(e)),
             }
-            Ok(_) => Ok(None),
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(None),
-            Err(e) => Err(TransportError::Io(e)),
-        }
+        })
+        .await
+        .map_err(|e| TransportError::Other(e.to_string()))?
     }
 
     async fn poll_notifications(
         &mut self,
-        _timeout: Duration,
+        timeout: Duration,
     ) -> Result<Vec<CapturedPacket>, TransportError> {
-        let mut buf = vec![0u8; 1024];
-        match self.port.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                buf.truncate(n);
-                let seq = self.seq;
+        let port = Arc::clone(&self.port);
+        let label = self.label.clone();
+        let next_seq = self.seq;
+        let received = tokio::time::timeout(
+            timeout,
+            tokio::task::spawn_blocking(move || {
+                let mut buf = vec![0u8; 1024];
+                match port.read(&mut buf) {
+                    Ok(n) if n > 0 => {
+                        buf.truncate(n);
+                        Ok(Some(buf))
+                    }
+                    Ok(_) => Ok(None),
+                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(None),
+                    Err(e) => Err(TransportError::Io(e)),
+                }
+            }),
+        )
+        .await;
+
+        match received {
+            Ok(Ok(Ok(Some(buf)))) => {
                 self.seq += 1;
                 Ok(vec![CapturedPacket {
-                    seq,
+                    seq: next_seq,
                     timestamp_us: 0,
                     direction: Direction::DeviceToHost,
-                    endpoint: self.label.clone(),
+                    endpoint: label,
                     payload: buf,
                     action: None,
                 }])
             }
-            Ok(_) => Ok(Vec::new()),
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(Vec::new()),
-            Err(e) => Err(TransportError::Io(e)),
+            Ok(Ok(Ok(None))) | Err(_) => Ok(Vec::new()),
+            Ok(Ok(Err(e))) => Err(e),
+            Ok(Err(e)) => Err(TransportError::Other(e.to_string())),
         }
     }
 }

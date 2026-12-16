@@ -363,8 +363,13 @@ impl VirtualDevice for KryptonPadKeyboard {
         if payload.len() != 8 || payload[0..2] != [0x5A, 0x10] {
             return Some(vec![0x5A, 0xEE, 0x01]);
         }
-        if !verify(&ChecksumAlgorithm::Xor8, &payload[..7], Endianness::Big, &payload[7..])
-            .unwrap_or(false)
+        if !verify(
+            &ChecksumAlgorithm::Xor8,
+            &payload[..7],
+            Endianness::Big,
+            &payload[7..],
+        )
+        .unwrap_or(false)
         {
             return Some(vec![0x5A, 0xEE, 0x02]);
         }
@@ -402,37 +407,101 @@ impl VirtualDevice for KryptonPadKeyboard {
         let mut flags = 0u8;
         let mut profile = 0u8;
 
-        let mut send_step = |dev: &mut Self, seq: &mut u8, flags: u8, profile: u8, label: ActionLabel| {
-            let pkt = Self::build_frame(*seq, flags, profile);
-            *seq = seq.wrapping_add(1);
-            let rx = dev.handle_tx(ep, &pkt);
-            session.push_packet(ts, Direction::HostToDevice, ep, pkt, Some(label));
-            ts += 20_000;
-            if let Some(reply) = rx {
-                session.push_packet(ts, Direction::DeviceToHost, ep, reply, None);
+        let mut send_step =
+            |dev: &mut Self, seq: &mut u8, flags: u8, profile: u8, label: ActionLabel| {
+                let pkt = Self::build_frame(*seq, flags, profile);
+                *seq = seq.wrapping_add(1);
+                let rx = dev.handle_tx(ep, &pkt);
+                session.push_packet(ts, Direction::HostToDevice, ep, pkt, Some(label));
                 ts += 20_000;
-            }
-        };
+                if let Some(reply) = rx {
+                    session.push_packet(ts, Direction::DeviceToHost, ep, reply, None);
+                    ts += 20_000;
+                }
+            };
 
         // Caps lock toggle (bit 0)
-        send_step(self, &mut seq, flags, profile, ActionLabel { action_id: "caps_lock".into(), value: ActionValue::Toggle(false) });
+        send_step(
+            self,
+            &mut seq,
+            flags,
+            profile,
+            ActionLabel {
+                action_id: "caps_lock".into(),
+                value: ActionValue::Toggle(false),
+            },
+        );
         flags |= 0x01;
-        send_step(self, &mut seq, flags, profile, ActionLabel { action_id: "caps_lock".into(), value: ActionValue::Toggle(true) });
+        send_step(
+            self,
+            &mut seq,
+            flags,
+            profile,
+            ActionLabel {
+                action_id: "caps_lock".into(),
+                value: ActionValue::Toggle(true),
+            },
+        );
 
         // Game mode toggle (bit 1)
-        send_step(self, &mut seq, flags, profile, ActionLabel { action_id: "game_mode".into(), value: ActionValue::Toggle(false) });
+        send_step(
+            self,
+            &mut seq,
+            flags,
+            profile,
+            ActionLabel {
+                action_id: "game_mode".into(),
+                value: ActionValue::Toggle(false),
+            },
+        );
         flags |= 0x02;
-        send_step(self, &mut seq, flags, profile, ActionLabel { action_id: "game_mode".into(), value: ActionValue::Toggle(true) });
+        send_step(
+            self,
+            &mut seq,
+            flags,
+            profile,
+            ActionLabel {
+                action_id: "game_mode".into(),
+                value: ActionValue::Toggle(true),
+            },
+        );
 
         // Backlight toggle (bit 2)
-        send_step(self, &mut seq, flags, profile, ActionLabel { action_id: "backlight".into(), value: ActionValue::Toggle(false) });
+        send_step(
+            self,
+            &mut seq,
+            flags,
+            profile,
+            ActionLabel {
+                action_id: "backlight".into(),
+                value: ActionValue::Toggle(false),
+            },
+        );
         flags |= 0x04;
-        send_step(self, &mut seq, flags, profile, ActionLabel { action_id: "backlight".into(), value: ActionValue::Toggle(true) });
+        send_step(
+            self,
+            &mut seq,
+            flags,
+            profile,
+            ActionLabel {
+                action_id: "backlight".into(),
+                value: ActionValue::Toggle(true),
+            },
+        );
 
         // Profile enum
         for (name, code) in [("work", 0u8), ("gaming", 1), ("studio", 2)] {
             profile = code;
-            send_step(self, &mut seq, flags, profile, ActionLabel { action_id: "profile".into(), value: ActionValue::Enum(name.into()) });
+            send_step(
+                self,
+                &mut seq,
+                flags,
+                profile,
+                ActionLabel {
+                    action_id: "profile".into(),
+                    value: ActionValue::Enum(name.into()),
+                },
+            );
         }
 
         session
@@ -502,8 +571,13 @@ impl VirtualDevice for AuraScaleSensor {
         if payload.len() != 5 || payload[0..2] != [0x55, 0xCC] {
             return Some(vec![0x55, 0xEE, 0x01]);
         }
-        if !verify(&ChecksumAlgorithm::Sum8, &payload[..4], Endianness::Big, &payload[4..])
-            .unwrap_or(false)
+        if !verify(
+            &ChecksumAlgorithm::Sum8,
+            &payload[..4],
+            Endianness::Big,
+            &payload[4..],
+        )
+        .unwrap_or(false)
         {
             return Some(vec![0x55, 0xEE, 0x02]);
         }
@@ -631,7 +705,14 @@ impl BreezeNetSmartAc {
 
     fn build_frame(power: bool, temp_c: u8, fan_speed: u8, swing: bool) -> Vec<u8> {
         let temp_raw = temp_c.saturating_sub(16);
-        let mut frame = vec![0x7E, 0x01, u8::from(power), temp_raw, fan_speed, u8::from(swing)];
+        let mut frame = vec![
+            0x7E,
+            0x01,
+            u8::from(power),
+            temp_raw,
+            fan_speed,
+            u8::from(swing),
+        ];
         let chk = compute(&ChecksumAlgorithm::Fletcher16, &frame, Endianness::Big);
         frame.extend_from_slice(&chk);
         frame
@@ -671,7 +752,7 @@ impl VirtualDevice for BreezeNetSmartAc {
         }
 
         self.power = payload[2] != 0;
-        self.target_temp_c = 16 + payload[3];
+        self.target_temp_c = 16u8.saturating_add(payload[3]);
         self.fan_speed = payload[4];
         self.swing = payload[5] != 0;
         Some(vec![0x7E, 0x81, 0x00])
@@ -715,26 +796,86 @@ impl VirtualDevice for BreezeNetSmartAc {
         };
 
         // Power toggle
-        step(self, false, temp_c, fan, swing, ActionLabel { action_id: "power".into(), value: ActionValue::Toggle(false) });
+        step(
+            self,
+            false,
+            temp_c,
+            fan,
+            swing,
+            ActionLabel {
+                action_id: "power".into(),
+                value: ActionValue::Toggle(false),
+            },
+        );
         let power = true;
-        step(self, true, temp_c, fan, swing, ActionLabel { action_id: "power".into(), value: ActionValue::Toggle(true) });
+        step(
+            self,
+            true,
+            temp_c,
+            fan,
+            swing,
+            ActionLabel {
+                action_id: "power".into(),
+                value: ActionValue::Toggle(true),
+            },
+        );
 
         // Temperature slider 16..30 C
         for t in [16u8, 20, 24, 27, 30] {
             temp_c = t;
-            step(self, power, temp_c, fan, swing, ActionLabel { action_id: "temperature_c".into(), value: ActionValue::Slider(f64::from(t)) });
+            step(
+                self,
+                power,
+                temp_c,
+                fan,
+                swing,
+                ActionLabel {
+                    action_id: "temperature_c".into(),
+                    value: ActionValue::Slider(f64::from(t)),
+                },
+            );
         }
 
         // Fan mode enum
         for (name, code) in [("low", 0u8), ("medium", 1), ("high", 2), ("auto", 3)] {
             fan = code;
-            step(self, power, temp_c, fan, swing, ActionLabel { action_id: "fan_speed".into(), value: ActionValue::Enum(name.into()) });
+            step(
+                self,
+                power,
+                temp_c,
+                fan,
+                swing,
+                ActionLabel {
+                    action_id: "fan_speed".into(),
+                    value: ActionValue::Enum(name.into()),
+                },
+            );
         }
 
         // Swing toggle
-        step(self, power, temp_c, fan, false, ActionLabel { action_id: "swing".into(), value: ActionValue::Toggle(false) });
+        step(
+            self,
+            power,
+            temp_c,
+            fan,
+            false,
+            ActionLabel {
+                action_id: "swing".into(),
+                value: ActionValue::Toggle(false),
+            },
+        );
         swing = true;
-        step(self, power, temp_c, fan, swing, ActionLabel { action_id: "swing".into(), value: ActionValue::Toggle(true) });
+        step(
+            self,
+            power,
+            temp_c,
+            fan,
+            swing,
+            ActionLabel {
+                action_id: "swing".into(),
+                value: ActionValue::Toggle(true),
+            },
+        );
 
         session
     }

@@ -11,7 +11,11 @@ fn test_crc16_modbus_check_value_123456789() {
         .into_iter()
         .find(|p| p.name == "CRC-16/MODBUS")
         .unwrap();
-    let bytes_be = compute(&ChecksumAlgorithm::Crc16(modbus), b"123456789", Endianness::Big);
+    let bytes_be = compute(
+        &ChecksumAlgorithm::Crc16(modbus),
+        b"123456789",
+        Endianness::Big,
+    );
     assert_eq!(bytes_be, vec![0x4B, 0x37]);
 }
 
@@ -27,11 +31,19 @@ fn test_crc16_ccitt_false_and_xmodem_check_values() {
         .unwrap();
 
     assert_eq!(
-        compute(&ChecksumAlgorithm::Crc16(ccitt), b"123456789", Endianness::Big),
+        compute(
+            &ChecksumAlgorithm::Crc16(ccitt),
+            b"123456789",
+            Endianness::Big
+        ),
         vec![0x29, 0xB1]
     );
     assert_eq!(
-        compute(&ChecksumAlgorithm::Crc16(xmodem), b"123456789", Endianness::Big),
+        compute(
+            &ChecksumAlgorithm::Crc16(xmodem),
+            b"123456789",
+            Endianness::Big
+        ),
         vec![0x31, 0xC3]
     );
 }
@@ -48,11 +60,19 @@ fn test_crc8_maxim_and_smbus_vectors() {
         .unwrap();
 
     assert_eq!(
-        compute(&ChecksumAlgorithm::Crc8(smbus), b"123456789", Endianness::Big),
+        compute(
+            &ChecksumAlgorithm::Crc8(smbus),
+            b"123456789",
+            Endianness::Big
+        ),
         vec![0xF4]
     );
     assert_eq!(
-        compute(&ChecksumAlgorithm::Crc8(maxim), b"123456789", Endianness::Big),
+        compute(
+            &ChecksumAlgorithm::Crc8(maxim),
+            b"123456789",
+            Endianness::Big
+        ),
         vec![0xA1]
     );
 }
@@ -64,7 +84,11 @@ fn test_crc32_iso_hdlc_check_value() {
         .find(|p| p.name == "CRC-32/ISO-HDLC")
         .unwrap();
     assert_eq!(
-        compute(&ChecksumAlgorithm::Crc32(crc32), b"123456789", Endianness::Big),
+        compute(
+            &ChecksumAlgorithm::Crc32(crc32),
+            b"123456789",
+            Endianness::Big
+        ),
         vec![0xCB, 0xF4, 0x39, 0x26]
     );
 }
@@ -72,8 +96,14 @@ fn test_crc32_iso_hdlc_check_value() {
 #[test]
 fn test_xor8_sum8_twos_comp_fletcher16_vectors() {
     let data = [0x10u8, 0x20, 0x35];
-    assert_eq!(compute(&ChecksumAlgorithm::Xor8, &data, Endianness::Big), vec![0x05]);
-    assert_eq!(compute(&ChecksumAlgorithm::Sum8, &data, Endianness::Big), vec![0x65]);
+    assert_eq!(
+        compute(&ChecksumAlgorithm::Xor8, &data, Endianness::Big),
+        vec![0x05]
+    );
+    assert_eq!(
+        compute(&ChecksumAlgorithm::Sum8, &data, Endianness::Big),
+        vec![0x65]
+    );
     assert_eq!(
         compute(&ChecksumAlgorithm::Sum8TwosComp, &data, Endianness::Big),
         vec![0x9B]

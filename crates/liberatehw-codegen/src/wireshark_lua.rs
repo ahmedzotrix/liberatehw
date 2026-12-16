@@ -1,18 +1,23 @@
 use std::fmt::Write as _;
 
 use liberatehw_checksum::Endianness;
+use liberatehw_spec::validate::decode_clean_hex;
 use liberatehw_spec::{FieldKind, HwSpec};
 
 use crate::GeneratedFile;
-use crate::sanitize::{escape_string_literal, sanitize_comment, to_snake_ident};
+use crate::sanitize::{ScopeAllocator, escape_string_literal, sanitize_comment, to_snake_ident};
 
-/// Generates a Wireshark Lua `Proto` dissector documenting every inferred byte field.
+/// Generates a Wireshark Lua `Proto` dissector documenting every inferred byte field
+/// and discriminating same-length commands by their constant header/opcode bytes.
 #[must_use]
 pub fn generate_wireshark_lua(spec: &HwSpec) -> Vec<GeneratedFile> {
     let mut out = String::new();
     let proto_id = to_snake_ident(&spec.device.id);
 
-    let _ = writeln!(out, "-- Auto-generated Wireshark Lua Dissector by LiberateHW");
+    let _ = writeln!(
+        out,
+        "-- Auto-generated Wireshark Lua Dissector by LiberateHW"
+    );
     let _ = writeln!(out, "-- Device: {}", sanitize_comment(&spec.device.name));
     let _ = writeln!(
         out,
@@ -20,12 +25,17 @@ pub fn generate_wireshark_lua(spec: &HwSpec) -> Vec<GeneratedFile> {
         escape_string_literal(&spec.device.name)
     );
 
+    let mut var_scope = ScopeAllocator::new();
     let mut field_vars = Vec::new();
+    let mut cmd_field_vars: Vec<Vec<(String, usize, usize, bool)>> = Vec::new();
+    let mut cmd_chk_vars: Vec<Option<String>> = Vec::new();
+
     for cmd in &spec.commands {
         let cslug = to_snake_ident(&cmd.id);
+        let mut this_fields = Vec::new();
         for field in &cmd.fields {
             let fslug = to_snake_ident(&field.name);
-            let var_name = format!("f_{cslug}_{fslug}");
+            let var_name = var_scope.alloc_snake(&format!("f_{cslug}_{fslug}"));
             let proto_field = match &field.kind {
                 FieldKind::UInt { bytes: 1, .. }
                 | FieldKind::Bool { .. }
@@ -48,18 +58,37 @@ pub fn generate_wireshark_lua(spec: &HwSpec) -> Vec<GeneratedFile> {
             };
             let _ = writeln!(
                 out,
-                "local {var_name} = {proto_field}(\"{proto_id}.{cslug}.{fslug}\", \"{}\"{base})",
+                "local {var_name} = {proto_field}(\"{proto_id}.{var_name}\", \"{}\"{base})",
                 escape_string_literal(&field.label)
             );
+            let is_le = matches!(
+                field.kind,
+                FieldKind::UInt {
+                    endian: Endianness::Little,
+                    ..
+                } | FieldKind::Int {
+                    endian: Endianness::Little,
+                    ..
+                } | FieldKind::SequenceCounter {
+                    endian: Endianness::Little,
+                    ..
+                }
+            );
+            this_fields.push((var_name.clone(), field.offset, field.kind.byte_len(), is_le));
             field_vars.push(var_name);
         }
+        cmd_field_vars.push(this_fields);
+
         if cmd.checksum.is_some() {
-            let var_name = format!("f_{cslug}_checksum");
+            let var_name = var_scope.alloc_snake(&format!("f_{cslug}_checksum"));
             let _ = writeln!(
                 out,
-                "local {var_name} = ProtoField.bytes(\"{proto_id}.{cslug}.checksum\", \"Checksum\")"
+                "local {var_name} = ProtoField.bytes(\"{proto_id}.{var_name}\", \"Checksum\")"
             );
-            field_vars.push(var_name);
+            field_vars.push(var_name.clone());
+            cmd_chk_vars.push(Some(var_name));
+        } else {
+            cmd_chk_vars.push(None);
         }
     }
 
@@ -78,38 +107,34 @@ pub fn generate_wireshark_lua(spec: &HwSpec) -> Vec<GeneratedFile> {
         escape_string_literal(&spec.device.name)
     );
 
-    for cmd in &spec.commands {
-        let cslug = to_snake_ident(&cmd.id);
-        let _ = writeln!(out, "    if length == {} then", cmd.frame_len);
-        for field in &cmd.fields {
-            let fslug = to_snake_ident(&field.name);
-            let var_name = format!("f_{cslug}_{fslug}");
-            let len = field.kind.byte_len();
-            let add_fn = match field.kind {
-                FieldKind::UInt {
-                    endian: Endianness::Little,
-                    ..
+    for (idx, cmd) in spec.commands.iter().enumerate() {
+        let mut conds = vec![format!("length == {}", cmd.frame_len)];
+        if let Some(template) = decode_clean_hex(&cmd.template_hex) {
+            for (b_idx, &is_const) in cmd.constant_mask.iter().enumerate().take(4) {
+                if is_const && let Some(&val) = template.get(b_idx) {
+                    conds.push(format!("buffer({b_idx}, 1):uint() == 0x{val:02X}"));
                 }
-                | FieldKind::Int {
-                    endian: Endianness::Little,
-                    ..
-                } => "add_le",
-                _ => "add",
-            };
+            }
+        }
+        let kw = if idx == 0 { "if" } else { "elseif" };
+        let _ = writeln!(out, "    {kw} {} then", conds.join(" and "));
+        for (var_name, offset, len, is_le) in &cmd_field_vars[idx] {
+            let add_fn = if *is_le { "add_le" } else { "add" };
             let _ = writeln!(
                 out,
-                "        subtree:{add_fn}({var_name}, buffer({}, {len}))",
-                field.offset
+                "        subtree:{add_fn}({var_name}, buffer({offset}, {len}))"
             );
         }
-        if let Some(chk) = &cmd.checksum {
+        if let (Some(chk), Some(chk_var)) = (&cmd.checksum, &cmd_chk_vars[idx]) {
             let suffix = chk.placement.field_len + chk.placement.trailer_bytes;
             let _ = writeln!(
                 out,
-                "        subtree:add(f_{cslug}_checksum, buffer(length - {suffix}, {}))",
+                "        subtree:add({chk_var}, buffer(length - {suffix}, {}))",
                 chk.placement.field_len
             );
         }
+    }
+    if !spec.commands.is_empty() {
         let _ = writeln!(out, "    end");
     }
 

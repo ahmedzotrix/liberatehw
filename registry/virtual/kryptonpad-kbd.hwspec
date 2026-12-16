@@ -1,0 +1,87 @@
+schema_version: '1.0'
+device:
+  id: kryptonpad_usb_hid_macro_keyboard
+  name: KryptonPad USB-HID Macro Keyboard
+  vendor: Inferred
+  model: KP-800 USB HID
+  category: input
+  description: Automatically inferred by LiberateHW from 18 captured packets
+  transport: usb_hid
+  fingerprint: {}
+handshake: []
+commands:
+- id: set_state_1
+  name: 'Control State #1'
+  endpoint: usb:ep0x02
+  frame_len: 8
+  template_hex: 5A 10 01 00 00 00 00 4B
+  constant_mask:
+  - true
+  - true
+  - false
+  - false
+  - false
+  - true
+  - true
+  - false
+  fields:
+  - name: seq_2
+    label: Sequence Counter
+    offset: 2
+    kind:
+      type: sequence_counter
+      bytes: 1
+      endian: big
+  - name: backlight
+    label: Backlight
+    offset: 3
+    kind:
+      type: bit_flag
+      bit: 2
+    default_value:
+      kind: bool
+      value: false
+  - name: caps_lock
+    label: Caps Lock
+    offset: 3
+    kind:
+      type: bit_flag
+      bit: 0
+    default_value:
+      kind: bool
+      value: false
+  - name: game_mode
+    label: Game Mode
+    offset: 3
+    kind:
+      type: bit_flag
+      bit: 1
+    default_value:
+      kind: bool
+      value: false
+  - name: profile
+    label: Profile
+    offset: 4
+    kind:
+      type: enum
+      variants:
+        gaming: 1
+        studio: 2
+        work: 0
+    default_value:
+      kind: enum
+      value: work
+  checksum:
+    algorithm:
+      kind: xor8
+    placement:
+      range_start: 0
+      trailer_bytes: 0
+      field_len: 1
+      endian: big
+  expected_ack_prefix_hex: 5A 90
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

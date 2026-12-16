@@ -9,7 +9,9 @@ use liberatehw_infer::infer_protocol;
 use liberatehw_registry::Registry;
 use liberatehw_safety::{ActiveVerifier, SafetyPolicy};
 use liberatehw_spec::{HwSpec, TransportKind};
-use liberatehw_transport::{LanUdpAdapter, list_serial_ports, list_usb_devices, pull_android_btsnoop};
+use liberatehw_transport::{
+    LanUdpAdapter, list_serial_ports, list_usb_devices, pull_android_btsnoop,
+};
 use liberatehw_virtual::{
     BoxedVirtualAdapter, ChaosProfile, builtin_device_catalog, create_builtin_device,
     spawn_udp_twin,
@@ -17,10 +19,7 @@ use liberatehw_virtual::{
 
 pub async fn run_demo(device: &str, out_dir: Option<&Path>) -> Result<()> {
     let target_ids: Vec<String> = if device == "all" {
-        builtin_device_catalog()
-            .into_iter()
-            .map(|d| d.id)
-            .collect()
+        builtin_device_catalog().into_iter().map(|d| d.id).collect()
     } else {
         vec![device.to_string()]
     };
@@ -71,7 +70,11 @@ pub async fn run_demo(device: &str, out_dir: Option<&Path>) -> Result<()> {
             verify_report.handshake_steps_total,
             verify_report.passed_count,
             verify_report.total_count,
-            if verify_report.verified { "VERIFIED" } else { "PARTIAL" }
+            if verify_report.verified {
+                "VERIFIED"
+            } else {
+                "PARTIAL"
+            }
         );
 
         let bundle = compile_spec(&report.spec, CodegenTarget::All)?;
@@ -84,7 +87,10 @@ pub async fn run_demo(device: &str, out_dir: Option<&Path>) -> Result<()> {
             let dev_dir = base.join(&id);
             std::fs::create_dir_all(&dev_dir)?;
             std::fs::write(dev_dir.join(format!("{id}.hwspec")), report.spec.to_yaml()?)?;
-            std::fs::write(dev_dir.join(format!("{id}.hwcap")), session.to_json_pretty()?)?;
+            std::fs::write(
+                dev_dir.join(format!("{id}.hwcap")),
+                session.to_json_pretty()?,
+            )?;
             for f in &bundle.files {
                 let path = dev_dir.join(&f.path);
                 if let Some(parent) = path.parent() {
@@ -180,15 +186,19 @@ pub async fn run_verify(
 ) -> Result<()> {
     let yaml = std::fs::read_to_string(spec_path)?;
     let spec = HwSpec::from_yaml_validated(&yaml)?;
-    let verifier = ActiveVerifier::new(SafetyPolicy::from_spec(&spec)).without_delays();
+    let policy = SafetyPolicy::try_from_spec(&spec)?;
 
     let report = if let Some(vid) = virtual_device {
         let dev = create_builtin_device(vid)
             .with_context(|| format!("unknown virtual device '{vid}'"))?;
         let mut adapter = BoxedVirtualAdapter::new(dev);
+        // Delays skipped only for in-memory virtual simulators.
+        let verifier = ActiveVerifier::new(policy).without_delays();
         verifier.verify(&mut adapter, &spec).await?
     } else if let Some(addr) = udp_addr {
         let mut adapter = LanUdpAdapter::connect(addr, Duration::from_secs(1)).await?;
+        // Real network/hardware transports strictly preserve inter-probe safety delays.
+        let verifier = ActiveVerifier::new(policy);
         verifier.verify(&mut adapter, &spec).await?
     } else {
         bail!("provide either --virtual-device <id> or --udp <host:port>");
@@ -196,7 +206,11 @@ pub async fn run_verify(
 
     println!("{}", serde_json::to_string_pretty(&report)?);
     if !report.verified {
-        bail!("active verification failed ({}/{})", report.passed_count, report.total_count);
+        bail!(
+            "active verification failed ({}/{})",
+            report.passed_count,
+            report.total_count
+        );
     }
     Ok(())
 }
@@ -315,7 +329,10 @@ pub fn run_registry_validate(dir: &Path) -> Result<()> {
         eprintln!("  ERROR: {err}");
     }
     if !report.errors.is_empty() {
-        bail!("registry validation failed with {} error(s)", report.errors.len());
+        bail!(
+            "registry validation failed with {} error(s)",
+            report.errors.len()
+        );
     }
     Ok(())
 }

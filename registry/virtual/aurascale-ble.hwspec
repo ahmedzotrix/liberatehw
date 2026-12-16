@@ -1,0 +1,86 @@
+schema_version: '1.0'
+device:
+  id: aurascale_ble_smart_scale
+  name: AuraScale BLE Smart Scale
+  vendor: Inferred
+  model: AS-200 BLE
+  category: sensor
+  description: Automatically inferred by LiberateHW from 13 captured packets
+  transport: ble_gatt
+  fingerprint: {}
+handshake: []
+commands:
+- id: set_scale_mode
+  name: Set Scale Mode
+  endpoint: 0000fff1-0000-1000-8000-00805f9b34fb
+  frame_len: 5
+  template_hex: 55 CC 01 00 22
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  fields:
+  - name: scale_mode
+    label: Scale Mode
+    offset: 3
+    kind:
+      type: enum
+      variants:
+        calibrate: 2
+        hold: 3
+        idle: 0
+        tare: 1
+    default_value:
+      kind: enum
+      value: idle
+  checksum:
+    algorithm:
+      kind: sum8
+    placement:
+      range_start: 0
+      trailer_bytes: 0
+      field_len: 1
+      endian: big
+  expected_ack_prefix_hex: 55 CC 81
+telemetry:
+- id: weight_reading
+  name: Weight Reading
+  endpoint: 0000fff4-0000-1000-8000-00805f9b34fb
+  min_len: 7
+  match_prefix_hex: 55 AA
+  fields:
+  - name: battery_pct
+    label: Battery Pct
+    offset: 4
+    kind:
+      type: u_int
+      bytes: 1
+      endian: big
+  - name: stable
+    label: Stable
+    offset: 5
+    kind:
+      type: bit_flag
+      bit: 0
+  - name: weight_kg
+    label: Weight Kg
+    offset: 2
+    kind:
+      type: u_int
+      bytes: 2
+      endian: little
+    scale: 0.01
+  checksum:
+    algorithm:
+      kind: sum8
+    placement:
+      range_start: 0
+      trailer_bytes: 0
+      field_len: 1
+      endian: big
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

@@ -56,7 +56,7 @@ impl Registry {
     /// Recursively loads and validates every `.hwspec` / `.yaml` / `.yml` file under `root`.
     pub fn load_dir(root: &Path) -> Result<Self, RegistryError> {
         let mut files = Vec::new();
-        collect_spec_files(root, &mut files)?;
+        collect_spec_files(root, &mut files, 0)?;
         files.sort();
 
         let mut entries = Vec::with_capacity(files.len());
@@ -65,11 +65,12 @@ impl Registry {
                 path: path.clone(),
                 source,
             })?;
-            let spec =
-                HwSpec::from_yaml_validated(&content).map_err(|source| RegistryError::InvalidSpec {
+            let spec = HwSpec::from_yaml_validated(&content).map_err(|source| {
+                RegistryError::InvalidSpec {
                     path: path.clone(),
                     source,
-                })?;
+                }
+            })?;
             entries.push(RegistryEntry {
                 spec,
                 source_path: Some(path.to_string_lossy().into_owned()),
@@ -81,8 +82,18 @@ impl Registry {
     /// Validates all spec files in `root` without aborting on the first failure.
     #[must_use]
     pub fn validate_dir(root: &Path) -> RegistryValidationReport {
+        if !root.exists() {
+            return RegistryValidationReport {
+                total_files: 0,
+                valid_count: 0,
+                errors: vec![format!(
+                    "registry directory does not exist: {}",
+                    root.display()
+                )],
+            };
+        }
         let mut files = Vec::new();
-        if let Err(e) = collect_spec_files(root, &mut files) {
+        if let Err(e) = collect_spec_files(root, &mut files, 0) {
             return RegistryValidationReport {
                 total_files: 0,
                 valid_count: 0,
@@ -92,11 +103,22 @@ impl Registry {
         files.sort();
         let mut valid_count = 0usize;
         let mut errors = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
 
         for path in &files {
             match std::fs::read_to_string(path) {
                 Ok(content) => match HwSpec::from_yaml_validated(&content) {
-                    Ok(_) => valid_count += 1,
+                    Ok(spec) => {
+                        if !seen_ids.insert(spec.device.id.clone()) {
+                            errors.push(format!(
+                                "{}: duplicate device.id '{}'",
+                                path.display(),
+                                spec.device.id
+                            ));
+                        } else {
+                            valid_count += 1;
+                        }
+                    }
                     Err(e) => errors.push(format!("{}: {e}", path.display())),
                 },
                 Err(e) => errors.push(format!("{}: {e}", path.display())),
@@ -174,8 +196,14 @@ impl Registry {
     }
 }
 
-fn collect_spec_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), RegistryError> {
-    if !dir.exists() {
+const MAX_REGISTRY_DEPTH: usize = 16;
+
+fn collect_spec_files(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    depth: usize,
+) -> Result<(), RegistryError> {
+    if !dir.exists() || depth > MAX_REGISTRY_DEPTH {
         return Ok(());
     }
     let read_dir = std::fs::read_dir(dir).map_err(|source| RegistryError::Io {
@@ -188,10 +216,18 @@ fn collect_spec_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Registry
             path: dir.to_path_buf(),
             source,
         })?;
+        let ftype = entry.file_type().map_err(|source| RegistryError::Io {
+            path: entry.path(),
+            source,
+        })?;
+        if ftype.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
-            collect_spec_files(&path, out)?;
-        } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
+        if ftype.is_dir() {
+            collect_spec_files(&path, out, depth + 1)?;
+        } else if ftype.is_file()
+            && let Some(ext) = path.extension().and_then(|e| e.to_str())
             && matches!(ext.to_ascii_lowercase().as_str(), "hwspec" | "yaml" | "yml")
         {
             out.push(path);

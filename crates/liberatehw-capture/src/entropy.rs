@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde::{Deserialize, Serialize};
 
 use crate::session::CaptureSession;
@@ -23,16 +21,20 @@ pub struct EntropyReport {
 /// Computes Shannon entropy (0.0..=8.0 bits/byte) for a raw byte slice.
 #[must_use]
 pub fn shannon_entropy(bytes: &[u8]) -> f64 {
-    if bytes.is_empty() {
-        return 0.0;
-    }
     let mut counts = [0u64; 256];
     for &b in bytes {
         counts[usize::from(b)] += 1;
     }
-    let len = bytes.len() as f64;
+    entropy_from_counts(&counts, bytes.len())
+}
+
+fn entropy_from_counts(counts: &[u64; 256], total: usize) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    let len = total as f64;
     let mut entropy = 0.0;
-    for &count in &counts {
+    for &count in counts {
         if count > 0 {
             let p = count as f64 / len;
             entropy -= p * p.log2();
@@ -41,7 +43,8 @@ pub fn shannon_entropy(bytes: &[u8]) -> f64 {
     entropy
 }
 
-/// Analyzes a [`CaptureSession`] to detect encrypted or high-entropy obfuscated transports.
+/// Analyzes a [`CaptureSession`] in linear O(total_bytes) time to detect encrypted
+/// or high-entropy obfuscated transports.
 #[must_use]
 pub fn analyze_entropy(session: &CaptureSession) -> EntropyReport {
     let payloads: Vec<&[u8]> = session
@@ -63,41 +66,57 @@ pub fn analyze_entropy(session: &CaptureSession) -> EntropyReport {
         };
     }
 
-    let all_bytes: Vec<u8> = payloads.iter().flat_map(|p| p.iter().copied()).collect();
-    let overall_entropy = shannon_entropy(&all_bytes);
+    // Pass 1 (O(total_bytes)): overall byte frequencies + per-column variation state.
+    let mut overall_counts = [0u64; 256];
+    let mut total_bytes = 0usize;
+    let mut max_len = 0usize;
+    // Column state: (count_seen, first_byte, has_varied)
+    let mut col_state: Vec<(usize, u8, bool)> = Vec::new();
 
-    let max_len = payloads.iter().map(|p| p.len()).max().unwrap_or(0);
-    let mut variable_cols = 0usize;
-    let mut variable_bytes = Vec::new();
-
-    for col in 0..max_len {
-        let col_vals: Vec<u8> = payloads
-            .iter()
-            .filter_map(|p| p.get(col).copied())
-            .collect();
-        if col_vals.len() < 2 {
-            continue;
+    for pkt in &payloads {
+        total_bytes = total_bytes.saturating_add(pkt.len());
+        if pkt.len() > max_len {
+            max_len = pkt.len();
+            col_state.resize(max_len, (0, 0, false));
         }
-        let unique: HashSet<u8> = col_vals.iter().copied().collect();
-        if unique.len() > 1 {
-            variable_cols += 1;
-            variable_bytes.extend_from_slice(&col_vals);
+        for (col, &b) in pkt.iter().enumerate() {
+            overall_counts[usize::from(b)] += 1;
+            let state = &mut col_state[col];
+            if state.0 == 0 {
+                state.1 = b;
+            } else if state.1 != b {
+                state.2 = true;
+            }
+            state.0 += 1;
         }
     }
 
+    // Pass 2 (O(total_bytes)): accumulate frequencies only across variable columns.
+    let mut var_counts = [0u64; 256];
+    let mut var_total = 0usize;
+    for pkt in &payloads {
+        for (col, &b) in pkt.iter().enumerate() {
+            let state = col_state[col];
+            if state.0 >= 2 && state.2 {
+                var_counts[usize::from(b)] += 1;
+                var_total += 1;
+            }
+        }
+    }
+
+    let variable_cols = col_state.iter().filter(|s| s.0 >= 2 && s.2).count();
+    let overall_entropy = entropy_from_counts(&overall_counts, total_bytes);
+    let variable_byte_entropy = entropy_from_counts(&var_counts, var_total);
     let variable_byte_ratio = if max_len > 0 {
         variable_cols as f64 / max_len as f64
     } else {
         0.0
     };
-    let variable_byte_entropy = shannon_entropy(&variable_bytes);
-    let avg_len = all_bytes.len() as f64 / payloads.len() as f64;
+    let avg_len = total_bytes as f64 / payloads.len() as f64;
 
-    // Flag encryption when we have enough bytes to measure entropy reliably and
-    // nearly every byte position changes with near-uniform byte distribution (> 7.2 bits/byte).
     let encryption_suspected = payloads.len() >= 4
         && avg_len >= 16.0
-        && variable_bytes.len() >= 256
+        && var_total >= 256
         && variable_byte_ratio >= 0.75
         && variable_byte_entropy >= ENCRYPTION_ENTROPY_THRESHOLD;
 
@@ -112,7 +131,7 @@ pub fn analyze_entropy(session: &CaptureSession) -> EntropyReport {
 
     EntropyReport {
         packet_count: payloads.len(),
-        total_bytes: all_bytes.len(),
+        total_bytes,
         shannon_bits_per_byte: overall_entropy,
         variable_byte_entropy,
         variable_byte_ratio,

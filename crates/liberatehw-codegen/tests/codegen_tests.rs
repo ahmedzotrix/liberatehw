@@ -89,10 +89,48 @@ fn build_spec(device_name: &str, field_name: &str) -> HwSpec {
     }
 }
 
+fn python_bin() -> &'static str {
+    if Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        "python3"
+    } else {
+        "python"
+    }
+}
+
 #[test]
 fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
-    // Review Focus #5: quotes, newlines, Arabic chars, and reserved keywords (`class`)
-    let spec = build_spec("مصباح \"ذكي\"\n__import__('os')", "سطوع_100%");
+    // Review Focus #5 + P0 Security Regressions:
+    // - Python f-string RCE (`evil{1+1}` in device.id)
+    // - ECMAScript U+2028 line separator comment breakout in TS
+    // - Two Arabic-only fields ("سطوع" & "لون") that sanitize to duplicate base names
+    // - Reserved keyword (`class`)
+    let mut spec = build_spec("مصباح \"ذكي\"\u{2028}throw 1;\n__import__('os')", "سطوع");
+    spec.device.id = "evil{1+1}".to_string();
+    spec.commands[0].frame_len = 8;
+    spec.commands[0].template_hex = "AA 55 02 00 00 00 00 00".to_string();
+    spec.commands[0].constant_mask = vec![true, true, true, false, false, false, false, false];
+    spec.commands[0].fields.push(FieldSpec {
+        name: "لون".to_string(), // second Arabic-only name -> must deduplicate cleanly to item_2!
+        label: "اللون".to_string(),
+        offset: 5,
+        kind: FieldKind::UInt {
+            bytes: 1,
+            endian: Endianness::Big,
+        },
+        raw_min: Some(0),
+        raw_max: Some(255),
+        ui_min: None,
+        ui_max: None,
+        unit: None,
+        scale: None,
+        value_offset: None,
+        default_value: None,
+    });
+
     let bundle = compile_spec(&spec, CodegenTarget::All).unwrap();
     assert!(bundle.files.len() >= 6);
 
@@ -100,18 +138,20 @@ fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
     let zip_bytes = bundle.to_zip_bytes().unwrap();
     assert!(zip_bytes.starts_with(b"PK"));
 
-    // Verify generated Python parses cleanly with real Python AST parser & runs encode!
+    let py = python_bin();
+
+    // 1. Verify generated Python SDK compiles and encodes cleanly despite duplicate Arabic fields!
     let py_file = bundle
         .files
         .iter()
-        .find(|f| f.language == "python")
+        .find(|f| f.path.starts_with("python/"))
         .unwrap();
 
     let script = format!(
-        "{}\n\ndrv = DemoLampDriver()\nframe = drv.encode_set_light(100.0, 'low')\nassert len(frame) == 7 and frame[3] == 255, frame\nprint('PY_OK:' + frame.hex())\n",
+        "{}\n\ndrv = Evil11Driver()\nframe = drv.encode_set_light(100.0, 'low', 42.0)\nassert len(frame) == 8 and frame[3] == 255 and frame[5] == 42, frame\nprint('PY_OK:' + frame.hex())\n",
         py_file.content
     );
-    let output = Command::new("python")
+    let output = Command::new(py)
         .args(["-c", &script])
         .output()
         .expect("python must be installed to verify generated SDK");
@@ -120,9 +160,43 @@ fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
         "generated Python SDK failed execution: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("PY_OK:aa5502ff00"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("PY_OK:aa5502ff002a"));
 
-    // Verify Home Assistant MQTT discovery JSON parses cleanly
+    // 2. Verify Home Assistant bridge.py NEVER evaluates `{1+1}` as Python code!
+    let bridge_py = bundle
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("bridge.py"))
+        .unwrap();
+    assert!(
+        !bridge_py.content.contains("print(f\""),
+        "bridge.py must never interpolate untrusted device.id in an f-string"
+    );
+    let check_bridge = format!(
+        "import ast; ast.parse({:?})\nassert 'evil{{1+1}}' in {:?}\n",
+        bridge_py.content, bridge_py.content
+    );
+    let out_bridge = Command::new(py)
+        .args(["-c", &check_bridge])
+        .output()
+        .unwrap();
+    assert!(
+        out_bridge.status.success(),
+        "bridge.py failed AST check: {}",
+        String::from_utf8_lossy(&out_bridge.stderr)
+    );
+
+    // 3. Verify TypeScript strips U+2028/U+2029 and uses Map (blocking Object.prototype bypass)
+    let ts_file = bundle
+        .files
+        .iter()
+        .find(|f| f.language == "typescript")
+        .unwrap();
+    assert!(!ts_file.content.contains('\u{2028}'));
+    assert!(!ts_file.content.contains('\u{2029}'));
+    assert!(ts_file.content.contains("new Map<string, number>"));
+
+    // 4. Verify Home Assistant MQTT discovery JSON parses cleanly
     let ha_json = bundle
         .files
         .iter()
@@ -131,11 +205,8 @@ fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
     let parsed: serde_json::Value = serde_json::from_str(&ha_json.content).unwrap();
     assert!(parsed.as_array().unwrap().len() >= 2);
 
-    // Verify Wireshark Lua contains Proto declaration without unescaped newlines
-    let lua = bundle
-        .files
-        .iter()
-        .find(|f| f.language == "lua")
-        .unwrap();
-    assert!(lua.content.contains("Proto(\"demo_lamp\""));
+    // 5. Verify Wireshark Lua contains Proto declaration + constant opcode check
+    let lua = bundle.files.iter().find(|f| f.language == "lua").unwrap();
+    assert!(lua.content.contains("Proto(\"evil_1_1\""));
+    assert!(lua.content.contains("buffer(0, 1):uint() == 0xAA"));
 }

@@ -1,0 +1,42 @@
+schema_version: "1.0"
+device:
+  id: elgato-stream-deck-mini
+  name: Elgato Stream Deck Mini
+  vendor: Elgato
+  model: 20GAI9901
+  category: input
+  description: 6-key USB HID programmable macro deck backlight brightness and reset control
+  transport: usb_hid
+  fingerprint:
+    usb_vid: 4057
+    usb_pid: 99
+handshake: []
+commands:
+  - id: set_brightness
+    name: Set LCD Brightness
+    endpoint: "usb:hid:feature:0x05"
+    frame_len: 17
+    template_hex: "05 55 AA D1 01 32 00 00 00 00 00 00 00 00 00 00 00"
+    constant_mask: [true, true, true, true, true, false, true, true, true, true, true, true, true, true, true, true, true]
+    fields:
+      - name: brightness
+        label: Backlight Brightness
+        offset: 5
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 0
+        raw_max: 100
+        ui_min: 0.0
+        ui_max: 100.0
+        unit: "%"
+        default_value:
+          kind: float
+          value: 50.0
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex:
+    - "0B 63"

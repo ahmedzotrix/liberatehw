@@ -25,10 +25,7 @@ pub fn cluster_tx_packets<'a>(tx_packets: &[&'a CapturedPacket]) -> Vec<PacketCl
         .copied()
         .filter(|p| {
             !p.payload.is_empty()
-                && !matches!(
-                    p.action.as_ref().map(|a| &a.value),
-                    Some(ActionValue::Init)
-                )
+                && !matches!(p.action.as_ref().map(|a| &a.value), Some(ActionValue::Init))
         })
         .collect();
 
@@ -42,6 +39,7 @@ pub fn cluster_tx_packets<'a>(tx_packets: &[&'a CapturedPacket]) -> Vec<PacketCl
     }
 
     let mut clusters = Vec::new();
+    let mut used_ids: HashSet<String> = HashSet::new();
     let mut auto_idx = 1usize;
 
     for ((endpoint, frame_len), pkts) in buckets {
@@ -49,10 +47,14 @@ pub fn cluster_tx_packets<'a>(tx_packets: &[&'a CapturedPacket]) -> Vec<PacketCl
         if let Some(disc_col) = find_opcode_discriminator_column(&pkts, frame_len) {
             let mut sub_groups: BTreeMap<u8, Vec<&'a CapturedPacket>> = BTreeMap::new();
             for pkt in pkts {
-                sub_groups.entry(pkt.payload[disc_col]).or_default().push(pkt);
+                sub_groups
+                    .entry(pkt.payload[disc_col])
+                    .or_default()
+                    .push(pkt);
             }
             for (opcode, sub_pkts) in sub_groups {
-                let (id, name) = derive_cluster_name(&sub_pkts, Some(opcode), auto_idx);
+                let (base_id, name) = derive_cluster_name(&sub_pkts, Some(opcode), auto_idx);
+                let id = ensure_unique_id(base_id, &mut used_ids);
                 auto_idx += 1;
                 clusters.push(PacketCluster {
                     id,
@@ -63,7 +65,8 @@ pub fn cluster_tx_packets<'a>(tx_packets: &[&'a CapturedPacket]) -> Vec<PacketCl
                 });
             }
         } else {
-            let (id, name) = derive_cluster_name(&pkts, None, auto_idx);
+            let (base_id, name) = derive_cluster_name(&pkts, None, auto_idx);
+            let id = ensure_unique_id(base_id, &mut used_ids);
             auto_idx += 1;
             clusters.push(PacketCluster {
                 id,
@@ -78,13 +81,30 @@ pub fn cluster_tx_packets<'a>(tx_packets: &[&'a CapturedPacket]) -> Vec<PacketCl
     clusters
 }
 
+fn ensure_unique_id(base: String, used: &mut HashSet<String>) -> String {
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{base}_{n}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 /// Finds a leading byte column `0..min(4, frame_len)` that is 100% constant within
 /// every distinct `action_id` yet differs across distinct `action_id`s.
 fn find_opcode_discriminator_column(pkts: &[&CapturedPacket], frame_len: usize) -> Option<usize> {
     let mut by_action: BTreeMap<&str, Vec<&CapturedPacket>> = BTreeMap::new();
     for pkt in pkts {
         if let Some(label) = &pkt.action {
-            by_action.entry(label.action_id.as_str()).or_default().push(pkt);
+            by_action
+                .entry(label.action_id.as_str())
+                .or_default()
+                .push(pkt);
         }
     }
 
@@ -145,7 +165,10 @@ fn derive_cluster_name(
     }
 
     if actions.len() > 1 {
-        return (format!("set_state_{index}"), format!("Control State #{index}"));
+        return (
+            format!("set_state_{index}"),
+            format!("Control State #{index}"),
+        );
     }
 
     (format!("command_{index}"), format!("Command #{index}"))

@@ -9,14 +9,12 @@ description = "Zero-Brick anti-bricking safety guard, safe interpolation probe p
 [dependencies]
 hex = { workspace = true }
 liberatehw-capture = { workspace = true }
+liberatehw-checksum = { workspace = true }
 liberatehw-spec = { workspace = true }
 liberatehw-transport = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-
-[dev-dependencies]
-liberatehw-checksum = { workspace = true }
 
 [lints]
 workspace = true

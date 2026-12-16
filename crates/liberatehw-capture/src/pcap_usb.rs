@@ -6,6 +6,11 @@ const LINKTYPE_ETHERNET: u32 = 1;
 const LINKTYPE_USB_LINUX_MMAPPED: u32 = 220;
 const LINKTYPE_USBPCAP: u32 = 249;
 
+/// Maximum packets parsed from a single untrusted capture file (DoS ceiling).
+pub const MAX_CAPTURE_PACKETS: usize = 50_000;
+/// Maximum payload bytes retained per packet.
+pub const MAX_PACKET_BYTES: usize = 65_536;
+
 /// Parses a classic PCAP file (`USBPcap`, Linux `usbmon`, or Ethernet UDP/TCP LAN)
 /// into a [`CaptureSession`], gracefully tolerating truncated trailing records.
 pub fn parse_pcap(
@@ -43,34 +48,50 @@ pub fn parse_pcap(
     let mut cursor = 24usize;
 
     while cursor < bytes.len() {
-        if cursor + 16 > bytes.len() {
+        if session.packets.len() >= MAX_CAPTURE_PACKETS {
+            session.warnings.push(format!(
+                "capture truncated at {MAX_CAPTURE_PACKETS} packet safety ceiling"
+            ));
+            break;
+        }
+
+        let Some(hdr_end) = cursor.checked_add(16) else {
+            break;
+        };
+        let Some(hdr) = bytes.get(cursor..hdr_end) else {
             session.warnings.push(format!(
                 "truncated trailing PCAP packet header ({} trailing bytes skipped)",
-                bytes.len() - cursor
+                bytes.len().saturating_sub(cursor)
             ));
             break;
-        }
+        };
 
-        let ts_sec = u64::from(read_u32(&bytes[cursor..cursor + 4], little_endian));
-        let ts_sub = u64::from(read_u32(&bytes[cursor + 4..cursor + 8], little_endian));
-        let incl_len = read_u32(&bytes[cursor + 8..cursor + 12], little_endian) as usize;
-        cursor += 16;
+        let ts_sec = u64::from(read_u32(&hdr[0..4], little_endian));
+        let ts_sub = u64::from(read_u32(&hdr[4..8], little_endian));
+        let incl_len = read_u32(&hdr[8..12], little_endian) as usize;
+        cursor = hdr_end;
 
-        if cursor + incl_len > bytes.len() {
+        let Some(pkt_end) = cursor.checked_add(incl_len) else {
+            session
+                .warnings
+                .push("invalid overflowing PCAP packet length skipped".to_string());
+            break;
+        };
+        let Some(pkt_data) = bytes.get(cursor..pkt_end) else {
             session.warnings.push(format!(
                 "truncated trailing PCAP packet payload (expected {incl_len} bytes, only {} available)",
-                bytes.len() - cursor
+                bytes.len().saturating_sub(cursor)
             ));
             break;
-        }
-
-        let pkt_data = &bytes[cursor..cursor + incl_len];
-        cursor += incl_len;
+        };
+        cursor = pkt_end;
 
         let timestamp_us = if nanosecond {
-            ts_sec * 1_000_000 + ts_sub / 1_000
+            ts_sec
+                .saturating_mul(1_000_000)
+                .saturating_add(ts_sub / 1_000)
         } else {
-            ts_sec * 1_000_000 + ts_sub
+            ts_sec.saturating_mul(1_000_000).saturating_add(ts_sub)
         };
 
         match linktype {
@@ -96,11 +117,10 @@ fn parse_usbpcap_record(
     filter_device: Option<u16>,
     session: &mut CaptureSession,
 ) {
-    // USBPcap header is at least 27 bytes.
     if pkt.len() < 27 {
         return;
     }
-    let header_len = u16::from_le_bytes([pkt[0], pkt[1]]) as usize;
+    let header_len = usize::from(u16::from_le_bytes([pkt[0], pkt[1]]));
     if header_len < 27 || header_len > pkt.len() {
         return;
     }
@@ -116,13 +136,15 @@ fn parse_usbpcap_record(
         return;
     }
 
-    let payload_end = (header_len + data_len).min(pkt.len());
-    let payload = &pkt[header_len..payload_end];
+    let capped_len = data_len.min(MAX_PACKET_BYTES);
+    let payload_end = header_len.saturating_add(capped_len).min(pkt.len());
+    let Some(payload) = pkt.get(header_len..payload_end) else {
+        return;
+    };
     if payload.is_empty() {
         return;
     }
 
-    // Bit 0 of info == 1 means PDO -> FDO (device to host); bit 7 of endpoint == 1 is IN.
     let direction = if (info & 0x01) != 0 || (endpoint_byte & 0x80) != 0 {
         Direction::DeviceToHost
     } else {
@@ -139,13 +161,14 @@ fn parse_usbmon_record(
     filter_device: Option<u16>,
     session: &mut CaptureSession,
 ) {
-    // Linux usbmon mmap header is 64 bytes.
+    // Linux LINKTYPE_USB_LINUX_MMAPPED (`struct usbmon_packet`, 64 bytes):
+    //   [10] epnum, [11] devnum, [36..40] len_cap (u32 LE), [40..48] setup/iso_rec
     if pkt.len() < 64 {
         return;
     }
     let epnum = pkt[10];
     let devnum = u16::from(pkt[11]);
-    let len_cap = u32::from_le_bytes([pkt[40], pkt[41], pkt[42], pkt[43]]) as usize;
+    let len_cap = u32::from_le_bytes([pkt[36], pkt[37], pkt[38], pkt[39]]) as usize;
 
     if let Some(target_dev) = filter_device
         && devnum != target_dev
@@ -153,8 +176,11 @@ fn parse_usbmon_record(
         return;
     }
 
-    let payload_end = (64 + len_cap).min(pkt.len());
-    let payload = &pkt[64..payload_end];
+    let capped_len = len_cap.min(MAX_PACKET_BYTES);
+    let payload_end = 64usize.saturating_add(capped_len).min(pkt.len());
+    let Some(payload) = pkt.get(64..payload_end) else {
+        return;
+    };
     if payload.is_empty() {
         return;
     }
@@ -169,7 +195,6 @@ fn parse_usbmon_record(
 }
 
 fn parse_ethernet_udp_record(pkt: &[u8], timestamp_us: u64, session: &mut CaptureSession) {
-    // Minimum Ethernet (14) + IPv4 (20) + UDP (8) = 42 bytes
     if pkt.len() < 42 {
         return;
     }
@@ -181,18 +206,21 @@ fn parse_ethernet_udp_record(pkt: &[u8], timestamp_us: u64, session: &mut Captur
     if ihl < 20 || pkt.len() < 14 + ihl + 8 {
         return;
     }
-    let protocol = pkt[23];
-    if protocol != 17 {
+    if pkt[23] != 17 {
         return;
     }
     let udp_start = 14 + ihl;
     let src_port = u16::from_be_bytes([pkt[udp_start], pkt[udp_start + 1]]);
     let dst_port = u16::from_be_bytes([pkt[udp_start + 2], pkt[udp_start + 3]]);
     let udp_len = usize::from(u16::from_be_bytes([pkt[udp_start + 4], pkt[udp_start + 5]]));
-    if udp_len <= 8 || udp_start + udp_len > pkt.len() {
+    let payload_start = udp_start.saturating_add(8);
+    let payload_end = udp_start.saturating_add(udp_len).min(pkt.len());
+    let Some(payload) = pkt.get(payload_start..payload_end) else {
+        return;
+    };
+    if payload.is_empty() || payload.len() > MAX_PACKET_BYTES {
         return;
     }
-    let payload = &pkt[udp_start + 8..udp_start + udp_len];
     let direction = if dst_port < src_port {
         Direction::HostToDevice
     } else {

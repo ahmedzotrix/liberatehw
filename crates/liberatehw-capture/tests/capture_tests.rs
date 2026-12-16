@@ -158,7 +158,10 @@ fn test_entropy_flags_aes_encrypted_traffic_and_passes_structured_frames() {
 
     // Normal structured hardware control frames (headers + varying RGB/brightness)
     let mut normal = CaptureSession::new("ok", "RGB Lamp", TransportKind::BleGatt);
-    for (i, b) in [0u8, 32, 64, 96, 128, 160, 192, 224, 255].into_iter().enumerate() {
+    for (i, b) in [0u8, 32, 64, 96, 128, 160, 192, 224, 255]
+        .into_iter()
+        .enumerate()
+    {
         normal.push_packet(
             i as u64 * 1000,
             Direction::HostToDevice,
@@ -169,4 +172,64 @@ fn test_entropy_flags_aes_encrypted_traffic_and_passes_structured_frames() {
     }
     let normal_report = analyze_entropy(&normal);
     assert!(!normal_report.encryption_suspected);
+}
+
+#[test]
+fn test_parse_linux_usbmon_reads_len_cap_at_offset_36() {
+    let mut pcap = Vec::new();
+    pcap.extend_from_slice(&[0xD4, 0xC3, 0xB2, 0xA1]);
+    pcap.extend_from_slice(&2u16.to_le_bytes());
+    pcap.extend_from_slice(&4u16.to_le_bytes());
+    pcap.extend_from_slice(&0i32.to_le_bytes());
+    pcap.extend_from_slice(&0u32.to_le_bytes());
+    pcap.extend_from_slice(&65535u32.to_le_bytes());
+    pcap.extend_from_slice(&220u32.to_le_bytes()); // LINKTYPE_USB_LINUX_MMAPPED
+
+    let payload = [0xAA, 0x55, 0x02, 0x7F];
+    let mut rec = vec![0u8; 64];
+    rec[10] = 0x02; // epnum OUT
+    rec[11] = 5; // devnum
+    rec[36..40].copy_from_slice(&(payload.len() as u32).to_le_bytes()); // len_cap at 36..40!
+    // Leave 40..48 as all zeros (setup[] for bulk/interrupt URB)
+    rec.extend_from_slice(&payload);
+
+    pcap.extend_from_slice(&1000u32.to_le_bytes());
+    pcap.extend_from_slice(&0u32.to_le_bytes());
+    pcap.extend_from_slice(&(rec.len() as u32).to_le_bytes());
+    pcap.extend_from_slice(&(rec.len() as u32).to_le_bytes());
+    pcap.extend_from_slice(&rec);
+
+    let session = parse_pcap(&pcap, Some(5)).unwrap();
+    assert_eq!(session.packets.len(), 1);
+    assert_eq!(session.packets[0].payload, payload);
+}
+
+#[test]
+fn test_btsnoop_negative_timestamp_does_not_underflow() {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"btsnoop\0");
+    out.extend_from_slice(&1u32.to_be_bytes());
+    out.extend_from_slice(&1002u32.to_be_bytes());
+
+    let att = [0x52u8, 0x25, 0x00, 0xAA, 0xBB];
+    let mut l2cap = Vec::new();
+    l2cap.extend_from_slice(&(att.len() as u16).to_le_bytes());
+    l2cap.extend_from_slice(&0x0004u16.to_le_bytes());
+    l2cap.extend_from_slice(&att);
+
+    let mut h4 = vec![0x02u8];
+    h4.extend_from_slice(&0x0040u16.to_le_bytes());
+    h4.extend_from_slice(&(l2cap.len() as u16).to_le_bytes());
+    h4.extend_from_slice(&l2cap);
+
+    out.extend_from_slice(&(h4.len() as u32).to_be_bytes());
+    out.extend_from_slice(&(h4.len() as u32).to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&i64::MIN.to_be_bytes()); // adversarial negative timestamp!
+    out.extend_from_slice(&h4);
+
+    let session = parse_btsnoop_hci(&out).unwrap();
+    assert_eq!(session.packets.len(), 1);
+    assert_eq!(session.packets[0].timestamp_us, 0);
 }

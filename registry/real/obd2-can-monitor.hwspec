@@ -1,0 +1,87 @@
+schema_version: "1.0"
+device:
+  id: generic-obd2-can-monitor
+  name: Generic OBD-II / CAN Telemetry Monitor
+  vendor: Open Automotive
+  model: CAN-OBD2
+  category: automotive
+  description: Binary OBD-II diagnostic telemetry frame decoder for vehicle speed, engine RPM, and coolant temperature
+  transport: serial_uart
+  fingerprint:
+    baud_rate: 38400
+handshake: []
+commands:
+  - id: request_pid
+    name: Query Diagnostic PID
+    endpoint: "serial:tx"
+    frame_len: 4
+    template_hex: "7E 01 0D 72"
+    constant_mask: [true, true, false, false]
+    fields:
+      - name: pid
+        label: Diagnostic PID
+        offset: 2
+        kind:
+          type: enum
+          variants:
+            coolant_temp: 5
+            engine_rpm: 12
+            vehicle_speed: 13
+            throttle_pos: 17
+        default_value:
+          kind: enum
+          value: vehicle_speed
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+telemetry:
+  - id: vehicle_metrics
+    name: Vehicle Metrics Frame
+    endpoint: "serial:rx"
+    min_len: 7
+    match_prefix_hex: "7E 41"
+    fields:
+      - name: engine_rpm
+        label: Engine RPM
+        offset: 2
+        kind:
+          type: u_int
+          bytes: 2
+          endian: big
+        scale: 0.25
+        unit: rpm
+      - name: speed_kmh
+        label: Vehicle Speed
+        offset: 4
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        unit: km/h
+      - name: coolant_c
+        label: Coolant Temperature
+        offset: 5
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        value_offset: -40.0
+        unit: C
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 250
+  forbidden_prefixes_hex:
+    - "7E 04"

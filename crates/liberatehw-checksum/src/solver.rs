@@ -43,7 +43,10 @@ impl ChecksumPlacement {
         if self.range_start >= field_start {
             return None;
         }
-        Some((&packet[self.range_start..field_start], &packet[field_start..field_end]))
+        Some((
+            &packet[self.range_start..field_start],
+            &packet[field_start..field_end],
+        ))
     }
 }
 
@@ -139,8 +142,12 @@ pub fn solve_checksum_with_options(
             for range_start in 0..=max_skip {
                 // Verify the target checksum field actually varies across distinct packets
                 // (prevents matching a constant byte that happens to equal XOR/Sum of a zero-sum block).
-                if !field_varies_across_packets(&distinct_set, range_start, field_len, trailer_bytes)
-                {
+                if !field_varies_across_packets(
+                    &distinct_set,
+                    range_start,
+                    field_len,
+                    trailer_bytes,
+                ) {
                     continue;
                 }
 

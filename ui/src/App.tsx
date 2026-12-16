@@ -1,0 +1,235 @@
+import { useEffect, useState } from "react";
+import { TRANSLATIONS, type Lang } from "./i18n/translations";
+import type {
+  HostDevicesResponse,
+  HwSpec,
+  InferenceReport,
+  VerificationReport,
+  VirtualDeviceInfo,
+} from "./types";
+import { api } from "./lib/api";
+import { BrandCircuitIcon, ICON_MAP } from "./components/Icons";
+import { LtrToken } from "./components/LtrToken";
+import { CaptureView } from "./views/CaptureView";
+import { ProtocolLabView } from "./views/ProtocolLabView";
+import { LiveControllerView } from "./views/LiveControllerView";
+import { CodegenView } from "./views/CodegenView";
+import { TwinRegistryView } from "./views/TwinRegistryView";
+
+type PageId = "capture" | "lab" | "controller" | "codegen" | "twin";
+
+export function App() {
+  const [lang, setLang] = useState<Lang>(() => {
+    const param = new URLSearchParams(window.location.search).get("lang");
+    return param === "en" ? "en" : "ar";
+  });
+  const [page, setPage] = useState<PageId>("capture");
+
+  const [virtualDevices, setVirtualDevices] = useState<VirtualDeviceInfo[]>([]);
+  const [hostDevices, setHostDevices] = useState<HostDevicesResponse | null>(null);
+
+  const [activeVirtualId, setActiveVirtualId] = useState<string | undefined>(undefined);
+  const [report, setReport] = useState<InferenceReport | null>(null);
+  const [spec, setSpec] = useState<HwSpec | null>(null);
+  const [specYaml, setSpecYaml] = useState<string>("");
+  const [deviceState, setDeviceState] = useState<Record<string, unknown>>({});
+  const [verification, setVerification] = useState<VerificationReport | null>(null);
+
+  const t = TRANSLATIONS[lang];
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+    document.documentElement.scrollLeft = 0;
+    document.body.scrollLeft = 0;
+    window.scrollTo(0, 0);
+  }, [lang]);
+
+  useEffect(() => {
+    document.documentElement.scrollLeft = 0;
+    document.body.scrollLeft = 0;
+    window.scrollTo(0, 0);
+  }, [page]);
+
+  useEffect(() => {
+    void api.getVirtualDevices().then(setVirtualDevices).catch(() => {});
+    void api.getHostDevices().then(setHostDevices).catch(() => {});
+  }, []);
+
+  const navItems: Array<{ id: PageId; label: string }> = [
+    { id: "capture", label: t.navCapture },
+    { id: "lab", label: t.navLab },
+    { id: "controller", label: t.navController },
+    { id: "codegen", label: t.navCodegen },
+    { id: "twin", label: t.navTwin },
+  ];
+
+  const pageMeta: Record<PageId, { title: string; subtitle: string }> = {
+    capture: { title: t.captureTitle, subtitle: t.captureSubtitle },
+    lab: { title: t.labTitle, subtitle: t.labSubtitle },
+    controller: { title: t.controllerTitle, subtitle: t.controllerSubtitle },
+    codegen: { title: t.codegenTitle, subtitle: t.codegenSubtitle },
+    twin: { title: t.twinTitle, subtitle: t.twinSubtitle },
+  };
+
+  function handleCaptured(
+    deviceId: string | undefined,
+    newReport: InferenceReport,
+    yaml: string,
+    state: Record<string, unknown>
+  ) {
+    setActiveVirtualId(deviceId);
+    setReport(newReport);
+    setSpec(newReport.spec);
+    setSpecYaml(yaml);
+    setDeviceState(state);
+    setVerification(null);
+    setPage("lab");
+  }
+
+  function handleLoadRegistrySpec(loadedSpec: HwSpec, serialized: string) {
+    setActiveVirtualId(undefined);
+    setSpec(loadedSpec);
+    setSpecYaml(serialized);
+    setReport(null);
+    setVerification(null);
+    setDeviceState({});
+    setPage("controller");
+  }
+
+  return (
+    <div className="studio-shell">
+      <aside className="studio-rail" aria-label={t.ariaWorkspaceNav}>
+        <div className="brand-header">
+          <div className="brand-mark">
+            <BrandCircuitIcon />
+          </div>
+          <div>
+            <div className="brand-title">
+              <LtrToken>LiberateHW</LtrToken>
+            </div>
+            <div className="brand-version">
+              <LtrToken mono>v0.1.0 · .hwspec 1.0</LtrToken>
+            </div>
+          </div>
+        </div>
+
+        <nav aria-label={t.ariaStudioViews}>
+          <ul className="nav-list">
+            {navItems.map((item) => {
+              const Icon = ICON_MAP[item.id];
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className="nav-btn"
+                    aria-current={page === item.id ? "page" : undefined}
+                    onClick={() => setPage(item.id)}
+                  >
+                    <Icon />
+                    <span>{item.label}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+
+        <div className="rail-footer">
+          <div className="active-device-pill">
+            <span className="label">{t.activeDevice}</span>
+            <span className="name">{spec ? spec.device.name : t.noDeviceLoaded}</span>
+          </div>
+
+          <div className="lang-switch" role="group" aria-label={t.ariaLanguage}>
+            <button
+              type="button"
+              className="lang-btn"
+              aria-pressed={lang === "ar"}
+              onClick={() => setLang("ar")}
+            >
+              العربية
+            </button>
+            <button
+              type="button"
+              className="lang-btn"
+              aria-pressed={lang === "en"}
+              onClick={() => setLang("en")}
+            >
+              English
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <main className="studio-main">
+        <header className="topbar">
+          <div className="topbar-title-group">
+            <h1 className="page-title">{pageMeta[page].title}</h1>
+            <p className="page-subtitle">{pageMeta[page].subtitle}</p>
+          </div>
+          <div className="status-strip">
+            <span className="status-tag">{t.statusEngineReady}</span>
+            {spec && (
+              <span className={`status-tag ${verification?.verified ? "verified" : ""}`}>
+                {verification?.verified ? t.statusVerified : t.statusUnverified}
+              </span>
+            )}
+          </div>
+        </header>
+
+        <div className="workspace-content">
+          {page === "capture" && (
+            <CaptureView
+              t={t}
+              virtualDevices={virtualDevices}
+              hostDevices={hostDevices}
+              onCaptured={handleCaptured}
+            />
+          )}
+          {page === "lab" && (
+            <ProtocolLabView
+              t={t}
+              report={report}
+              specYaml={specYaml}
+              activeVirtualId={activeVirtualId}
+              verification={verification}
+              onVerified={(v, st) => {
+                setVerification(v);
+                setDeviceState(st);
+              }}
+              onGoCapture={() => setPage("capture")}
+            />
+          )}
+          {page === "controller" && (
+            <LiveControllerView
+              t={t}
+              spec={spec}
+              specYaml={specYaml}
+              activeVirtualId={activeVirtualId}
+              deviceState={deviceState}
+              onStateChange={setDeviceState}
+              onGoCapture={() => setPage("capture")}
+            />
+          )}
+          {page === "codegen" && (
+            <CodegenView
+              t={t}
+              spec={spec}
+              specYaml={specYaml}
+              onGoCapture={() => setPage("capture")}
+            />
+          )}
+          {page === "twin" && (
+            <TwinRegistryView
+              t={t}
+              spec={spec}
+              specYaml={specYaml}
+              onLoadRegistrySpec={handleLoadRegistrySpec}
+            />
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

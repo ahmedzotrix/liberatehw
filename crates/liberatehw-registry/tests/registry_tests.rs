@@ -53,15 +53,24 @@ fn test_registry_loads_validates_searches_and_matches_usb_ble_fingerprints() {
         safety: SafetyBounds::default(),
     };
 
-    std::fs::write(tmp.path().join("elgato.hwspec"), usb_spec.to_yaml().unwrap()).unwrap();
-    std::fs::write(tmp.path().join("lumina.hwspec"), ble_spec.to_yaml().unwrap()).unwrap();
+    std::fs::write(
+        tmp.path().join("elgato.hwspec"),
+        usb_spec.to_yaml().unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("lumina.hwspec"),
+        ble_spec.to_yaml().unwrap(),
+    )
+    .unwrap();
 
     let reg = Registry::load_dir(tmp.path()).unwrap();
     assert_eq!(reg.entries().len(), 2);
     assert_eq!(reg.search("macro").len(), 1);
     assert_eq!(reg.match_usb(0x0FD9, 0x0063).len(), 1);
     assert_eq!(
-        reg.match_ble_uuid("0000ffe0-0000-1000-8000-00805f9b34fb").len(),
+        reg.match_ble_uuid("0000ffe0-0000-1000-8000-00805f9b34fb")
+            .len(),
         1
     );
 

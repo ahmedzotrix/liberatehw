@@ -39,7 +39,9 @@ fn sample_lamp_spec() -> HwSpec {
             endpoint: "0000ffe1-0000-1000-8000-00805f9b34fb".to_string(),
             frame_len: 10,
             template_hex: "AA 55 02 00 00 00 00 00 00 00".to_string(),
-            constant_mask: vec![true, true, true, false, false, false, false, false, false, false],
+            constant_mask: vec![
+                true, true, true, false, false, false, false, false, false, false,
+            ],
             fields: vec![
                 FieldSpec {
                     name: "brightness".to_string(),
@@ -183,9 +185,10 @@ fn test_rejects_overlapping_mutable_fields_and_checksum() {
     // Push brightness into checksum offset 8
     spec.commands[0].fields[0].offset = 8;
     let errs = spec.validate().unwrap_err();
-    assert!(errs
-        .iter()
-        .any(|e| matches!(e, ValidationError::FieldOverlapsChecksum { byte: 8, .. })));
+    assert!(
+        errs.iter()
+            .any(|e| matches!(e, ValidationError::FieldOverlapsChecksum { byte: 8, .. }))
+    );
 }
 
 #[test]
@@ -195,12 +198,14 @@ fn test_rejects_out_of_bounds_bit_offsets_and_invalid_ranges() {
     spec.commands[0].fields[0].raw_min = Some(200);
     spec.commands[0].fields[0].raw_max = Some(100);
     let errs = spec.validate().unwrap_err();
-    assert!(errs
-        .iter()
-        .any(|e| matches!(e, ValidationError::BitIndexOutOfRange { bit: 9, .. })));
-    assert!(errs
-        .iter()
-        .any(|e| matches!(e, ValidationError::InvalidRange { .. })));
+    assert!(
+        errs.iter()
+            .any(|e| matches!(e, ValidationError::BitIndexOutOfRange { bit: 9, .. }))
+    );
+    assert!(
+        errs.iter()
+            .any(|e| matches!(e, ValidationError::InvalidRange { .. }))
+    );
 }
 
 #[test]

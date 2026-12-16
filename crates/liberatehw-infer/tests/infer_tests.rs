@@ -38,7 +38,13 @@ fn test_infers_rgb_lamp_with_handshake_u16_kelvin_and_crc16_modbus() {
             value: ActionValue::Init,
         }),
     );
-    session.push_packet(120, Direction::DeviceToHost, ep, vec![0xAA, 0x55, 0x80, 0x01], None);
+    session.push_packet(
+        120,
+        Direction::DeviceToHost,
+        ep,
+        vec![0xAA, 0x55, 0x80, 0x01],
+        None,
+    );
 
     // Power toggle (opcode 0x01)
     for (i, on) in [false, true].into_iter().enumerate() {
@@ -52,7 +58,13 @@ fn test_infers_rgb_lamp_with_handshake_u16_kelvin_and_crc16_modbus() {
                 value: ActionValue::Toggle(on),
             }),
         );
-        session.push_packet(220 + i as u64 * 100, Direction::DeviceToHost, ep, vec![0xAA, 0x55, 0x81, 0x00], None);
+        session.push_packet(
+            220 + i as u64 * 100,
+            Direction::DeviceToHost,
+            ep,
+            vec![0xAA, 0x55, 0x81, 0x00],
+            None,
+        );
     }
 
     // Brightness slider 0..100 -> 0..255 (opcode 0x02)
@@ -103,7 +115,10 @@ fn test_infers_rgb_lamp_with_handshake_u16_kelvin_and_crc16_modbus() {
 
     let report = infer_protocol(&session).expect("lamp inference must succeed");
     assert_eq!(report.spec.handshake.len(), 1);
-    assert_eq!(report.spec.handshake[0].expected_rx_prefix_hex.as_deref(), Some("AA 55 80 01"));
+    assert_eq!(
+        report.spec.handshake[0].expected_rx_prefix_hex.as_deref(),
+        Some("AA 55 80 01")
+    );
     assert_eq!(report.spec.commands.len(), 4);
     assert!(
         (report.overall_reencode_ratio - 1.0).abs() < 1e-6,
@@ -120,7 +135,12 @@ fn test_infers_rgb_lamp_with_handshake_u16_kelvin_and_crc16_modbus() {
         }
     );
     assert_eq!(
-        kelvin_cmd.checksum.as_ref().unwrap().algorithm.display_name(),
+        kelvin_cmd
+            .checksum
+            .as_ref()
+            .unwrap()
+            .algorithm
+            .display_name(),
         "CRC-16/MODBUS"
     );
 }
@@ -134,47 +154,134 @@ fn test_infers_unified_keyboard_frame_with_bitflags_enum_counter_and_xor8() {
     let mut flags: u8;
     let mut profile = 0u8;
 
-    let emit = |s: &mut CaptureSession, seq: &mut u8, flags: u8, profile: u8, action: ActionLabel| {
-        let mut frame = vec![0x5A, 0x10, *seq, flags, profile, 0x00, 0x00];
-        let chk = compute(&ChecksumAlgorithm::Xor8, &frame, Endianness::Big);
-        frame.extend_from_slice(&chk);
-        *seq = seq.wrapping_add(1);
-        s.push_packet(0, Direction::HostToDevice, ep, frame, Some(action));
-    };
+    let emit =
+        |s: &mut CaptureSession, seq: &mut u8, flags: u8, profile: u8, action: ActionLabel| {
+            let mut frame = vec![0x5A, 0x10, *seq, flags, profile, 0x00, 0x00];
+            let chk = compute(&ChecksumAlgorithm::Xor8, &frame, Endianness::Big);
+            frame.extend_from_slice(&chk);
+            *seq = seq.wrapping_add(1);
+            s.push_packet(0, Direction::HostToDevice, ep, frame, Some(action));
+        };
 
     // Toggle bit 0 (caps_lock)
     flags = 0b0000_0000;
-    emit(&mut session, &mut seq, flags, profile, ActionLabel { action_id: "caps_lock".into(), value: ActionValue::Toggle(false) });
+    emit(
+        &mut session,
+        &mut seq,
+        flags,
+        profile,
+        ActionLabel {
+            action_id: "caps_lock".into(),
+            value: ActionValue::Toggle(false),
+        },
+    );
     flags = 0b0000_0001;
-    emit(&mut session, &mut seq, flags, profile, ActionLabel { action_id: "caps_lock".into(), value: ActionValue::Toggle(true) });
+    emit(
+        &mut session,
+        &mut seq,
+        flags,
+        profile,
+        ActionLabel {
+            action_id: "caps_lock".into(),
+            value: ActionValue::Toggle(true),
+        },
+    );
 
     // Toggle bit 1 (game_mode)
     flags = 0b0000_0001;
-    emit(&mut session, &mut seq, flags, profile, ActionLabel { action_id: "game_mode".into(), value: ActionValue::Toggle(false) });
+    emit(
+        &mut session,
+        &mut seq,
+        flags,
+        profile,
+        ActionLabel {
+            action_id: "game_mode".into(),
+            value: ActionValue::Toggle(false),
+        },
+    );
     flags = 0b0000_0011;
-    emit(&mut session, &mut seq, flags, profile, ActionLabel { action_id: "game_mode".into(), value: ActionValue::Toggle(true) });
+    emit(
+        &mut session,
+        &mut seq,
+        flags,
+        profile,
+        ActionLabel {
+            action_id: "game_mode".into(),
+            value: ActionValue::Toggle(true),
+        },
+    );
 
     // Toggle bit 2 (backlight)
     flags = 0b0000_0011;
-    emit(&mut session, &mut seq, flags, profile, ActionLabel { action_id: "backlight".into(), value: ActionValue::Toggle(false) });
+    emit(
+        &mut session,
+        &mut seq,
+        flags,
+        profile,
+        ActionLabel {
+            action_id: "backlight".into(),
+            value: ActionValue::Toggle(false),
+        },
+    );
     flags = 0b0000_0111;
-    emit(&mut session, &mut seq, flags, profile, ActionLabel { action_id: "backlight".into(), value: ActionValue::Toggle(true) });
+    emit(
+        &mut session,
+        &mut seq,
+        flags,
+        profile,
+        ActionLabel {
+            action_id: "backlight".into(),
+            value: ActionValue::Toggle(true),
+        },
+    );
 
     // Switch profiles
     for (name, code) in [("work", 0u8), ("gaming", 1), ("studio", 2)] {
         profile = code;
-        emit(&mut session, &mut seq, flags, profile, ActionLabel { action_id: "profile".into(), value: ActionValue::Enum(name.into()) });
+        emit(
+            &mut session,
+            &mut seq,
+            flags,
+            profile,
+            ActionLabel {
+                action_id: "profile".into(),
+                value: ActionValue::Enum(name.into()),
+            },
+        );
     }
 
     let report = infer_protocol(&session).expect("keyboard inference must succeed");
     assert_eq!(report.spec.commands.len(), 1);
     let cmd = &report.spec.commands[0];
-    assert_eq!(cmd.checksum.as_ref().unwrap().algorithm, ChecksumAlgorithm::Xor8);
-    assert!(cmd.fields.iter().any(|f| f.name == "caps_lock" && f.kind == FieldKind::BitFlag { bit: 0 }));
-    assert!(cmd.fields.iter().any(|f| f.name == "game_mode" && f.kind == FieldKind::BitFlag { bit: 1 }));
-    assert!(cmd.fields.iter().any(|f| f.name == "backlight" && f.kind == FieldKind::BitFlag { bit: 2 }));
-    assert!(cmd.fields.iter().any(|f| matches!(f.kind, FieldKind::SequenceCounter { .. }) && f.offset == 2));
-    assert!(cmd.fields.iter().any(|f| f.name == "profile" && matches!(f.kind, FieldKind::Enum { .. })));
+    assert_eq!(
+        cmd.checksum.as_ref().unwrap().algorithm,
+        ChecksumAlgorithm::Xor8
+    );
+    assert!(
+        cmd.fields
+            .iter()
+            .any(|f| f.name == "caps_lock" && f.kind == FieldKind::BitFlag { bit: 0 })
+    );
+    assert!(
+        cmd.fields
+            .iter()
+            .any(|f| f.name == "game_mode" && f.kind == FieldKind::BitFlag { bit: 1 })
+    );
+    assert!(
+        cmd.fields
+            .iter()
+            .any(|f| f.name == "backlight" && f.kind == FieldKind::BitFlag { bit: 2 })
+    );
+    assert!(
+        cmd.fields
+            .iter()
+            .any(|f| matches!(f.kind, FieldKind::SequenceCounter { .. }) && f.offset == 2)
+    );
+    assert!(
+        cmd.fields
+            .iter()
+            .any(|f| f.name == "profile" && matches!(f.kind, FieldKind::Enum { .. }))
+    );
     assert!((report.overall_reencode_ratio - 1.0).abs() < 1e-6);
 }
 
@@ -218,7 +325,10 @@ fn test_infers_ble_scale_telemetry_le_u16_scale_and_sum8() {
     let report = infer_protocol(&session).unwrap();
     assert_eq!(report.spec.telemetry.len(), 1);
     let tel = &report.spec.telemetry[0];
-    assert_eq!(tel.checksum.as_ref().unwrap().algorithm, ChecksumAlgorithm::Sum8);
+    assert_eq!(
+        tel.checksum.as_ref().unwrap().algorithm,
+        ChecksumAlgorithm::Sum8
+    );
     let weight = tel.fields.iter().find(|f| f.name == "weight_kg").unwrap();
     assert_eq!(
         weight.kind,

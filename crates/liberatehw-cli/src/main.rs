@@ -133,6 +133,9 @@ enum Commands {
         port: u16,
         #[arg(long, default_value = "./registry")]
         registry: PathBuf,
+        /// Allow /api/verify to target non-loopback LAN UDP addresses (off by default to prevent SSRF)
+        #[arg(long, default_value_t = false)]
+        allow_lan_verify: bool,
     },
 }
 
@@ -208,6 +211,7 @@ async fn main() -> Result<()> {
             host,
             port,
             registry,
-        } => server::serve(&host, port, registry).await,
+            allow_lan_verify,
+        } => server::serve(&host, port, registry, allow_lan_verify).await,
     }
 }

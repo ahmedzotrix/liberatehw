@@ -19,7 +19,19 @@ pub struct ProbePlan {
 
 /// Generates strictly interpolated, safety-verified active probes for every command in `spec`.
 pub fn generate_safe_probes(spec: &HwSpec) -> Result<Vec<ProbePlan>, SafetyViolation> {
-    let guard = SafetyGuard::new(SafetyPolicy::from_spec(spec));
+    let policy = SafetyPolicy::try_from_spec(spec)?;
+    generate_safe_probes_with_policy(spec, &policy)
+}
+
+/// Generates safe probes validated against an explicit caller-supplied [`SafetyPolicy`].
+pub fn generate_safe_probes_with_policy(
+    spec: &HwSpec,
+    policy: &SafetyPolicy,
+) -> Result<Vec<ProbePlan>, SafetyViolation> {
+    if !policy.allow_active_probe {
+        return Err(SafetyViolation::ProbingDisabled);
+    }
+    let guard = SafetyGuard::new(policy.clone());
     let mut plans = Vec::new();
     let mut seq_counter = 100u64;
 
@@ -60,14 +72,14 @@ fn baseline_defaults(cmd: &CommandSpec) -> BTreeMap<String, FieldValue> {
                 if let (Some(lo), Some(hi)) = (field.ui_min, field.ui_max) {
                     FieldValue::Float(((lo + hi) * 0.5).round())
                 } else if let (Some(lo), Some(hi)) = (field.raw_min, field.raw_max) {
-                    FieldValue::UInt(((lo + hi) / 2).max(0) as u64)
+                    FieldValue::UInt(lo.midpoint(hi).max(0) as u64)
                 } else {
                     FieldValue::UInt(0)
                 }
             }
             FieldKind::Int { .. } => {
                 let mid = match (field.raw_min, field.raw_max) {
-                    (Some(lo), Some(hi)) => (lo + hi) / 2,
+                    (Some(lo), Some(hi)) => lo.midpoint(hi),
                     _ => 0,
                 };
                 FieldValue::Int(mid)
@@ -109,7 +121,7 @@ fn build_interpolated_variants(
                         variants.push((format!("{} -> {} = {v}", cmd.id, field.name), m));
                     }
                 } else if let (Some(lo), Some(hi)) = (field.raw_min, field.raw_max) {
-                    let mid = lo + (hi - lo) / 2;
+                    let mid = lo.midpoint(hi);
                     let mut m = base.clone();
                     let val = if matches!(field.kind, FieldKind::UInt { .. }) {
                         FieldValue::UInt(mid.max(0) as u64)

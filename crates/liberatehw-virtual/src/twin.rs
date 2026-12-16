@@ -13,6 +13,9 @@ use tokio::sync::{Mutex, oneshot};
 use crate::VirtualDevice;
 use crate::chaos::{ChaosEngine, ChaosProfile};
 
+/// Maximum artificial chaos latency in milliseconds (prevents socket shutdown hangs).
+pub const MAX_CHAOS_LATENCY_MS: u64 = 10_000;
+
 /// Live statistics tracked by a running [`SpecTwinRuntime`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwinMetrics {
@@ -78,8 +81,14 @@ impl SpecTwinRuntime {
         self.state.insert(key.into(), value);
     }
 
-    pub fn update_chaos(&mut self, profile: ChaosProfile) {
+    pub fn update_chaos(&mut self, mut profile: ChaosProfile) {
+        profile.latency_ms = profile.latency_ms.min(MAX_CHAOS_LATENCY_MS);
         self.chaos = ChaosEngine::new(profile);
+    }
+
+    #[must_use]
+    pub fn current_latency_ms(&self) -> u64 {
+        self.chaos.profile().latency_ms.min(MAX_CHAOS_LATENCY_MS)
     }
 }
 
@@ -137,9 +146,14 @@ impl VirtualDevice for SpecTwinRuntime {
                 continue;
             }
             if let Some(template) = decode_clean_hex(&cmd.template_hex) {
-                let constants_ok = cmd.constant_mask.iter().enumerate().all(|(i, &is_const)| {
-                    !is_const || template.get(i) == payload.get(i)
-                });
+                let constants_ok = if cmd.constant_mask.len() == cmd.frame_len {
+                    cmd.constant_mask
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &is_const)| !is_const || template.get(i) == payload.get(i))
+                } else {
+                    template.first() == payload.first()
+                };
                 if !constants_ok {
                     continue;
                 }
@@ -176,7 +190,20 @@ impl VirtualDevice for SpecTwinRuntime {
                 } else if let Some(def) = &field.default_value {
                     vals.insert(field.name.clone(), def.clone());
                 } else {
-                    vals.insert(field.name.clone(), FieldValue::UInt(0));
+                    let fallback = match &field.kind {
+                        liberatehw_spec::FieldKind::UInt { .. }
+                        | liberatehw_spec::FieldKind::SequenceCounter { .. } => FieldValue::UInt(0),
+                        liberatehw_spec::FieldKind::Int { .. } => FieldValue::Int(0),
+                        liberatehw_spec::FieldKind::Bool { .. }
+                        | liberatehw_spec::FieldKind::BitFlag { .. } => FieldValue::Bool(false),
+                        liberatehw_spec::FieldKind::Enum { variants } => {
+                            FieldValue::Enum(variants.keys().next().cloned().unwrap_or_default())
+                        }
+                        liberatehw_spec::FieldKind::ColorRgb => {
+                            FieldValue::Rgb { r: 0, g: 0, b: 0 }
+                        }
+                    };
+                    vals.insert(field.name.clone(), fallback);
                 }
             }
             if let Ok(frame) = encode_telemetry(&self.spec, &tel.id, &vals) {
@@ -216,12 +243,27 @@ pub struct TwinServerHandle {
     pub local_addr: SocketAddr,
     pub runtime: Arc<Mutex<SpecTwinRuntime>>,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl TwinServerHandle {
     pub fn stop(mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
+        }
+        if let Some(handle) = self.task.take() {
+            handle.abort();
+        }
+    }
+}
+
+impl Drop for TwinServerHandle {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(handle) = self.task.take() {
+            handle.abort();
         }
     }
 }
@@ -230,29 +272,34 @@ impl TwinServerHandle {
 pub async fn spawn_udp_twin(
     bind_addr: SocketAddr,
     spec: HwSpec,
-    chaos: ChaosProfile,
+    mut chaos: ChaosProfile,
 ) -> Result<TwinServerHandle, std::io::Error> {
+    chaos.latency_ms = chaos.latency_ms.min(MAX_CHAOS_LATENCY_MS);
     let socket = UdpSocket::bind(bind_addr).await?;
     let local_addr = socket.local_addr()?;
-    let latency_ms = chaos.latency_ms;
     let runtime = Arc::new(Mutex::new(SpecTwinRuntime::from_spec(spec, chaos)));
     let rt_clone = Arc::clone(&runtime);
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
 
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let mut buf = vec![0u8; 2048];
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => break,
                 recv = socket.recv_from(&mut buf) => {
                     let Ok((n, peer)) = recv else { break; };
-                    if latency_ms > 0 {
-                        tokio::time::sleep(Duration::from_millis(latency_ms)).await;
-                    }
-                    let reply = {
+                    let (latency_ms, reply) = {
                         let mut guard = rt_clone.lock().await;
-                        guard.handle_tx(&format!("udp:{}", local_addr.port()), &buf[..n])
+                        let lat = guard.current_latency_ms();
+                        let rep = guard.handle_tx(&format!("udp:{}", local_addr.port()), &buf[..n]);
+                        (lat, rep)
                     };
+                    if latency_ms > 0 {
+                        tokio::select! {
+                            _ = &mut shutdown_rx => break,
+                            () = tokio::time::sleep(Duration::from_millis(latency_ms)) => {}
+                        }
+                    }
                     if let Some(bytes) = reply {
                         let _ = socket.send_to(&bytes, peer).await;
                     }
@@ -265,5 +312,6 @@ pub async fn spawn_udp_twin(
         local_addr,
         runtime,
         shutdown_tx: Some(shutdown_tx),
+        task: Some(task),
     })
 }

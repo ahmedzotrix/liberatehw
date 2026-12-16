@@ -1,0 +1,77 @@
+schema_version: "1.0"
+device:
+  id: elk-bledom-rgb-strip
+  name: ELK-BLEDOM BLE LED Strip
+  vendor: Generic BLE Lighting
+  model: ELK-BLEDOM
+  category: lighting
+  description: Widely sold BLE GATT RGB LED strip controller using 9-byte 0x7E..0xEF framing
+  transport: ble_gatt
+  fingerprint:
+    ble_service_uuids:
+      - "0000fff0-0000-1000-8000-00805f9b34fb"
+    ble_name_prefix: ELK-BLEDOM
+handshake: []
+commands:
+  - id: set_power
+    name: Set Power
+    endpoint: "0000fff3-0000-1000-8000-00805f9b34fb"
+    frame_len: 9
+    template_hex: "7E 00 04 F0 00 01 FF 00 EF"
+    constant_mask: [true, true, true, false, true, true, true, true, true]
+    fields:
+      - name: power
+        label: Power
+        offset: 3
+        kind:
+          type: bool
+          true_value: 240
+          false_value: 0
+        default_value:
+          kind: bool
+          value: true
+  - id: set_brightness
+    name: Set Brightness
+    endpoint: "0000fff3-0000-1000-8000-00805f9b34fb"
+    frame_len: 9
+    template_hex: "7E 00 01 64 00 00 00 00 EF"
+    constant_mask: [true, true, true, false, true, true, true, true, true]
+    fields:
+      - name: brightness
+        label: Brightness
+        offset: 3
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 0
+        raw_max: 100
+        ui_min: 0.0
+        ui_max: 100.0
+        unit: "%"
+        default_value:
+          kind: float
+          value: 75.0
+  - id: set_color
+    name: Set RGB Color
+    endpoint: "0000fff3-0000-1000-8000-00805f9b34fb"
+    frame_len: 9
+    template_hex: "7E 00 05 03 FF 80 00 00 EF"
+    constant_mask: [true, true, true, true, false, false, false, true, true]
+    fields:
+      - name: color
+        label: RGB Color
+        offset: 4
+        kind:
+          type: color_rgb
+        default_value:
+          kind: rgb
+          value:
+            r: 255
+            g: 128
+            b: 0
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

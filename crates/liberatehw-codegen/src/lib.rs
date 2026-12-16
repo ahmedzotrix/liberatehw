@@ -62,8 +62,8 @@ impl GeneratedBundle {
         let mut buf = Cursor::new(Vec::new());
         {
             let mut archive = zip::ZipWriter::new(&mut buf);
-            let options = SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             for file in &self.files {
                 archive.start_file(&file.path, options)?;
                 archive.write_all(file.content.as_bytes())?;
@@ -83,7 +83,9 @@ pub fn compile_spec(spec: &HwSpec, target: CodegenTarget) -> Result<GeneratedBun
         CodegenTarget::Python => files.extend(python::generate_python(spec)),
         CodegenTarget::TypeScript => files.extend(typescript::generate_typescript(spec)),
         CodegenTarget::Rust => files.extend(rust_gen::generate_rust(spec)),
-        CodegenTarget::HomeAssistant => files.extend(home_assistant::generate_home_assistant(spec)?),
+        CodegenTarget::HomeAssistant => {
+            files.extend(home_assistant::generate_home_assistant(spec)?)
+        }
         CodegenTarget::WiresharkLua => files.extend(wireshark_lua::generate_wireshark_lua(spec)),
         CodegenTarget::All => {
             files.extend(python::generate_python(spec));

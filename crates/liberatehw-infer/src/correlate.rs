@@ -48,8 +48,13 @@ pub fn infer_cluster_fields(
         if rgb_samples.len() < 2 {
             continue;
         }
-        if let Some(field) = infer_rgb_field(action_id, &rgb_samples, frame_len, variable_cols, &claimed_full_bytes)
-        {
+        if let Some(field) = infer_rgb_field(
+            action_id,
+            &rgb_samples,
+            frame_len,
+            variable_cols,
+            &claimed_full_bytes,
+        ) {
             claimed_full_bytes.insert(field.spec.offset);
             claimed_full_bytes.insert(field.spec.offset + 1);
             claimed_full_bytes.insert(field.spec.offset + 2);
@@ -69,13 +74,18 @@ pub fn infer_cluster_fields(
         if slider_samples.len() < 2 {
             continue;
         }
-        if let Some(mut field) =
-            infer_slider_field(action_id, &slider_samples, frame_len, variable_cols, &claimed_full_bytes)
-        {
+        if let Some(mut field) = infer_slider_field(
+            action_id,
+            &slider_samples,
+            frame_len,
+            variable_cols,
+            &claimed_full_bytes,
+        ) {
             // Seed default_value from the cluster's initial template packet so unified frames
             // reproduce pre-sweep baseline states accurately.
             if let Some(first_pkt) = packets.first() {
-                field.spec.default_value = Some(decode_initial_slider_value(&field.spec, &first_pkt.payload));
+                field.spec.default_value =
+                    Some(decode_initial_slider_value(&field.spec, &first_pkt.payload));
             }
             for b in field.spec.offset..field.spec.offset + field.spec.kind.byte_len() {
                 claimed_full_bytes.insert(b);
@@ -137,6 +147,7 @@ pub fn infer_cluster_fields(
         *toggles_per_col.entry(*col).or_insert(0) += 1;
     }
 
+    let mut claimed_bits: HashSet<(usize, u8)> = HashSet::new();
     for (action_id, col, false_val, true_val, xor_mask) in toggle_candidates {
         let shared = toggles_per_col.get(&col).copied().unwrap_or(0) > 1;
         let name = slugify(&action_id);
@@ -144,6 +155,9 @@ pub fn infer_cluster_fields(
 
         if shared && xor_mask.count_ones() == 1 {
             let bit = xor_mask.trailing_zeros() as u8;
+            if claimed_full_bytes.contains(&col) || !claimed_bits.insert((col, bit)) {
+                continue;
+            }
             let default_bool = packets
                 .first()
                 .is_some_and(|p| (p.payload[col] & (1u8 << bit)) != 0);
@@ -166,7 +180,9 @@ pub fn infer_cluster_fields(
                 r_squared: Some(1.0),
                 rationale: format!("Single-bit flag at byte[{col}] bit {bit} (shared flags byte)"),
             });
-        } else if !claimed_full_bytes.contains(&col) {
+        } else if !claimed_full_bytes.contains(&col)
+            && !claimed_bits.iter().any(|(bcol, _)| *bcol == col)
+        {
             claimed_full_bytes.insert(col);
             let default_bool = packets.first().is_some_and(|p| p.payload[col] == true_val);
             results.push(InferredField {
@@ -210,17 +226,21 @@ fn infer_rgb_field(
     let var_set: HashSet<usize> = variable_cols.iter().copied().collect();
 
     for start in 0..frame_len.saturating_sub(2) {
-        if claimed.contains(&start) || claimed.contains(&(start + 1)) || claimed.contains(&(start + 2))
+        if claimed.contains(&start)
+            || claimed.contains(&(start + 1))
+            || claimed.contains(&(start + 2))
         {
             continue;
         }
-        if !var_set.contains(&start) && !var_set.contains(&(start + 1)) && !var_set.contains(&(start + 2))
+        if !var_set.contains(&start)
+            && !var_set.contains(&(start + 1))
+            && !var_set.contains(&(start + 2))
         {
             continue;
         }
-        let exact = samples.iter().all(|(r, g, b, pkt)| {
-            pkt[start] == *r && pkt[start + 1] == *g && pkt[start + 2] == *b
-        });
+        let exact = samples
+            .iter()
+            .all(|(r, g, b, pkt)| pkt[start] == *r && pkt[start + 1] == *g && pkt[start + 2] == *b);
         if exact {
             let (dr, dg, db) = (samples[0].0, samples[0].1, samples[0].2);
             return Some(InferredField {
@@ -328,7 +348,8 @@ fn infer_slider_field(
             .as_ref()
             .is_some_and(|u8b| u8b.1 >= 0.995 && u8b.1 + 1e-4 >= r2 && ui_max <= 255.0);
         if !u8_sufficient {
-            let needs_scaling = (ui_min - raw_min as f64).abs() > 0.5 || (ui_max - raw_max as f64).abs() > 0.5;
+            let needs_scaling =
+                (ui_min - raw_min as f64).abs() > 0.5 || (ui_max - raw_max as f64).abs() > 0.5;
             return Some(InferredField {
                 spec: FieldSpec {
                     name: slugify(action_id),
@@ -360,7 +381,8 @@ fn infer_slider_field(
     }
 
     let (col, r2, raw_min, raw_max, _) = best_u8?;
-    let needs_scaling = (ui_min - raw_min as f64).abs() > 0.5 || (ui_max - raw_max as f64).abs() > 0.5;
+    let needs_scaling =
+        (ui_min - raw_min as f64).abs() > 0.5 || (ui_max - raw_max as f64).abs() > 0.5;
     Some(InferredField {
         spec: FieldSpec {
             name: slugify(action_id),
@@ -466,8 +488,16 @@ fn find_toggle_column(
     variable_cols: &[usize],
     claimed: &HashSet<usize>,
 ) -> Option<(usize, u8, u8, u8)> {
-    let false_pkts: Vec<&[u8]> = samples.iter().filter(|(b, _)| !*b).map(|(_, p)| *p).collect();
-    let true_pkts: Vec<&[u8]> = samples.iter().filter(|(b, _)| *b).map(|(_, p)| *p).collect();
+    let false_pkts: Vec<&[u8]> = samples
+        .iter()
+        .filter(|(b, _)| !*b)
+        .map(|(_, p)| *p)
+        .collect();
+    let true_pkts: Vec<&[u8]> = samples
+        .iter()
+        .filter(|(b, _)| *b)
+        .map(|(_, p)| *p)
+        .collect();
     if false_pkts.is_empty() || true_pkts.is_empty() {
         return None;
     }

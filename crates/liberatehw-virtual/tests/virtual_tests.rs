@@ -130,9 +130,18 @@ fn test_chaos_profile_injects_deterministic_seeded_packet_drops() {
         .map(|_| twin_b.handle_tx("udp", &frame).is_none())
         .collect();
 
-    assert_eq!(seq_a, seq_b, "seeded chaos drops must be 100% deterministic");
-    assert!(seq_a.iter().any(|&d| d), "50% drop rate must drop some packets");
-    assert!(seq_a.iter().any(|&d| !d), "50% drop rate must allow some packets");
+    assert_eq!(
+        seq_a, seq_b,
+        "seeded chaos drops must be 100% deterministic"
+    );
+    assert!(
+        seq_a.iter().any(|&d| d),
+        "50% drop rate must drop some packets"
+    );
+    assert!(
+        seq_a.iter().any(|&d| !d),
+        "50% drop rate must allow some packets"
+    );
 }
 
 #[tokio::test]
