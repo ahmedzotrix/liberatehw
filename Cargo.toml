@@ -17,7 +17,7 @@ members = [
 version = "1.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/zotrixhexawi-sudo/liberatehw"
+repository = "https://github.com/ahmedzotrix/liberatehw"
 
 [workspace.dependencies]
 anyhow = "1.0"

@@ -1,7 +1,7 @@
 # LiberateHW
 
-[![CI](https://github.com/zotrixhexawi-sudo/liberatehw/actions/workflows/ci.yml/badge.svg)](https://github.com/zotrixhexawi-sudo/liberatehw/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/zotrixhexawi-sudo/liberatehw?display_name=tag)](https://github.com/zotrixhexawi-sudo/liberatehw/releases)
+[![CI](https://github.com/ahmedzotrix/liberatehw/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmedzotrix/liberatehw/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ahmedzotrix/liberatehw?display_name=tag)](https://github.com/ahmedzotrix/liberatehw/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust: unsafe forbidden](https://img.shields.io/badge/Rust-unsafe%20forbid-b84a14.svg)](Cargo.toml)
 
