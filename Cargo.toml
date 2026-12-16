@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/liberatehw-checksum",
+    "crates/liberatehw-spec",
 ]
 
 [workspace.package]
@@ -11,8 +12,13 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/liberatehw/liberatehw"
 
 [workspace.dependencies]
+hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
 thiserror = "2.0"
+
+liberatehw-checksum = { path = "crates/liberatehw-checksum" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

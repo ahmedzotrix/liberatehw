@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://liberatehw.dev/schemas/hwspec-v1.schema.json",
+  "title": "LiberateHW .hwspec v1",
+  "description": "Canonical open specification for proprietary hardware control and telemetry protocols.",
+  "type": "object",
+  "required": ["schema_version", "device"],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "device": {
+      "type": "object",
+      "required": ["id", "name", "vendor", "model", "transport"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "vendor": { "type": "string" },
+        "model": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["lighting", "input", "sensor", "climate", "printer", "automotive", "audio", "generic"]
+        },
+        "description": { "type": "string" },
+        "transport": {
+          "type": "string",
+          "enum": ["usb_hid", "usb_vendor", "ble_gatt", "serial_uart", "lan_udp", "lan_tcp", "virtual"]
+        },
+        "fingerprint": {
+          "type": "object",
+          "properties": {
+            "usb_vid": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "usb_pid": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "ble_service_uuids": { "type": "array", "items": { "type": "string" } },
+            "ble_name_prefix": { "type": "string" },
+            "mdns_service": { "type": "string" },
+            "default_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "baud_rate": { "type": "integer", "minimum": 300 }
+          }
+        }
+      }
+    },
+    "handshake": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "endpoint", "tx_hex"],
+        "properties": {
+          "name": { "type": "string" },
+          "endpoint": { "type": "string" },
+          "tx_hex": { "type": "string" },
+          "expected_rx_prefix_hex": { "type": "string" },
+          "delay_ms": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "endpoint", "frame_len", "template_hex"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "endpoint": { "type": "string" },
+          "frame_len": { "type": "integer", "minimum": 1 },
+          "template_hex": { "type": "string" },
+          "constant_mask": { "type": "array", "items": { "type": "boolean" } },
+          "fields": { "type": "array" },
+          "checksum": { "type": "object" },
+          "expected_ack_prefix_hex": { "type": "string" }
+        }
+      }
+    },
+    "telemetry": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "endpoint", "min_len", "match_prefix_hex"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "endpoint": { "type": "string" },
+          "min_len": { "type": "integer", "minimum": 1 },
+          "match_prefix_hex": { "type": "string" },
+          "fields": { "type": "array" },
+          "checksum": { "type": "object" }
+        }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "properties": {
+        "allow_active_probe": { "type": "boolean" },
+        "min_probe_interval_ms": { "type": "integer", "minimum": 10 },
+        "forbidden_prefixes_hex": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
