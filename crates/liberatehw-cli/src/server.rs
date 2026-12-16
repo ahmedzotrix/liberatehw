@@ -19,10 +19,12 @@ use liberatehw_registry::Registry;
 use liberatehw_safety::{ActiveVerifier, SafetyGuard, SafetyPolicy};
 use liberatehw_spec::validate::decode_clean_hex;
 use liberatehw_spec::{FieldValue, HwSpec, decode_telemetry, encode_command};
-use liberatehw_transport::{LanUdpAdapter, list_serial_ports, list_usb_devices};
+use liberatehw_transport::{
+    LanUdpAdapter, detect_capture_capabilities, list_serial_ports, list_usb_devices,
+};
 use liberatehw_virtual::{
     BoxedVirtualAdapter, ChaosProfile, TwinServerHandle, VirtualDevice, builtin_device_catalog,
-    create_builtin_device, spawn_udp_twin,
+    create_builtin_device, spawn_tcp_twin, spawn_udp_twin, spawn_usbip_twin,
 };
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
@@ -55,7 +57,7 @@ pub struct AppState {
     pub registry_dir: PathBuf,
     pub allow_lan_verify: bool,
     pub virtual_instances: Mutex<HashMap<String, Box<dyn VirtualDevice>>>,
-    pub active_twin: Mutex<Option<TwinServerHandle>>,
+    pub active_twin: Mutex<Option<(String, TwinServerHandle)>>,
     pub events_tx: broadcast::Sender<StreamEvent>,
     pub ws_permits: Arc<Semaphore>,
 }
@@ -162,17 +164,19 @@ async fn api_virtual_devices() -> impl IntoResponse {
 }
 
 async fn api_host_devices() -> impl IntoResponse {
-    let (usb, serial) = tokio::task::spawn_blocking(|| {
+    let (usb, serial, capabilities) = tokio::task::spawn_blocking(|| {
         (
             list_usb_devices().unwrap_or_default(),
             list_serial_ports().unwrap_or_default(),
+            detect_capture_capabilities(),
         )
     })
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(|_| (Vec::new(), Vec::new(), detect_capture_capabilities()));
     Json(json!({
         "usb": usb,
-        "serial": serial
+        "serial": serial,
+        "capabilities": capabilities
     }))
 }
 
@@ -690,10 +694,11 @@ async fn api_compile_zip(Json(req): Json<CompileRequest>) -> impl IntoResponse {
 
 async fn api_twin_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let slot = state.active_twin.lock().await;
-    if let Some(handle) = slot.as_ref() {
+    if let Some((proto, handle)) = slot.as_ref() {
         let rt = handle.runtime.lock().await;
         Json(json!({
             "running": true,
+            "protocol": proto,
             "device_id": rt.spec().device.id,
             "bind_addr": handle.local_addr.to_string(),
             "metrics": rt.metrics(),
@@ -709,8 +714,14 @@ async fn api_twin_status(State(state): State<Arc<AppState>>) -> impl IntoRespons
 #[derive(Debug, Deserialize)]
 struct TwinStartRequest {
     spec_yaml: String,
+    #[serde(default = "default_twin_proto")]
+    protocol: String,
     #[serde(default)]
     chaos: ChaosProfile,
+}
+
+fn default_twin_proto() -> String {
+    "udp".to_string()
 }
 
 async fn api_twin_start(
@@ -729,7 +740,17 @@ async fn api_twin_start(
     };
 
     let bind: std::net::SocketAddr = ([127, 0, 0, 1], 0).into();
-    let handle = match spawn_udp_twin(bind, spec.clone(), req.chaos).await {
+    let proto = match req.protocol.to_ascii_lowercase().as_str() {
+        "tcp" => "tcp",
+        "usbip" => "usbip",
+        _ => "udp",
+    };
+    let handle_res = match proto {
+        "tcp" => spawn_tcp_twin(bind, spec.clone(), req.chaos).await,
+        "usbip" => spawn_usbip_twin(bind, spec.clone(), req.chaos).await,
+        _ => spawn_udp_twin(bind, spec.clone(), req.chaos).await,
+    };
+    let handle = match handle_res {
         Ok(h) => h,
         Err(e) => {
             return (
@@ -748,16 +769,17 @@ async fn api_twin_start(
 
     {
         let mut slot = state.active_twin.lock().await;
-        if let Some(prev) = slot.take() {
+        if let Some((_, prev)) = slot.take() {
             prev.stop();
         }
-        *slot = Some(handle);
+        *slot = Some((proto.to_string(), handle));
     }
 
     (
         StatusCode::OK,
         Json(json!({
             "running": true,
+            "protocol": proto,
             "device_id": spec.device.id,
             "bind_addr": local_addr,
             "metrics": metrics,
@@ -785,7 +807,7 @@ async fn api_twin_probe(
     };
 
     let slot = state.active_twin.lock().await;
-    let Some(handle) = slot.as_ref() else {
+    let Some((_, handle)) = slot.as_ref() else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "no virtual twin is currently running" })),
@@ -829,7 +851,7 @@ async fn api_twin_chaos(
     Json(profile): Json<ChaosProfile>,
 ) -> impl IntoResponse {
     let slot = state.active_twin.lock().await;
-    let Some(handle) = slot.as_ref() else {
+    let Some((_, handle)) = slot.as_ref() else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "no virtual twin is currently running" })),
@@ -848,7 +870,7 @@ async fn api_twin_chaos(
 
 async fn api_twin_stop(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let mut slot = state.active_twin.lock().await;
-    if let Some(prev) = slot.take() {
+    if let Some((_, prev)) = slot.take() {
         prev.stop();
     }
     Json(json!({ "running": false }))

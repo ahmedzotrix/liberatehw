@@ -152,6 +152,10 @@ export function ProtocolLabView({
               {t.roleConstant}
             </span>
             <span className="legend-item">
+              <span className="legend-swatch" style={{ background: "var(--role-len-bg)", borderColor: "var(--role-len-border)" }} />
+              {t.roleLengthField}
+            </span>
+            <span className="legend-item">
               <span className="legend-swatch" style={{ background: "var(--role-var-bg)", borderColor: "var(--role-var-border)" }} />
               {t.roleVariable}
             </span>

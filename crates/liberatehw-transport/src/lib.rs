@@ -4,6 +4,7 @@
 
 pub mod adb_btsnoop;
 pub mod lan;
+pub mod live_sniffer;
 pub mod serial;
 #[cfg(feature = "usb")]
 pub mod usb;
@@ -17,9 +18,10 @@ use thiserror::Error;
 
 pub use adb_btsnoop::{AdbPullResult, pull_android_btsnoop};
 pub use lan::{LanTcpAdapter, LanUdpAdapter};
+pub use live_sniffer::{HostCaptureCapabilities, detect_capture_capabilities};
 pub use serial::{SerialAdapter, list_serial_ports};
 #[cfg(feature = "usb")]
-pub use usb::{UsbDeviceSummary, list_usb_devices};
+pub use usb::{UsbAdapter, UsbDeviceSummary, list_usb_devices};
 
 #[derive(Debug, Error)]
 pub enum TransportError {

@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use liberatehw_capture::{ActionLabel, ActionValue, CaptureSession, CapturedPacket, Direction};
-use liberatehw_checksum::{ChecksumAlgorithm, Endianness, compute, crc16_catalog, verify};
+use liberatehw_checksum::{
+    ChecksumAlgorithm, Endianness, compute, crc8_catalog, crc16_catalog, verify,
+};
 use liberatehw_spec::TransportKind;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -77,6 +79,20 @@ pub fn builtin_device_catalog() -> Vec<VirtualDeviceInfo> {
                 "Fletcher-16 (BE)".into(),
             ],
         },
+        VirtualDeviceInfo {
+            id: "novaring-tlv".to_string(),
+            name: "NovaRing BLE Biometric Ring".to_string(),
+            vendor: "Nova Wearables".to_string(),
+            transport: TransportKind::BleGatt,
+            description: "Variable-length TLV smart ring using length-prefixed framing ([0xAA, len, op, payload..., crc8]), haptic modes, u16 LE sample rate, RGB LED, live vitals telemetry, and CRC-8/MAXIM-DOW.".to_string(),
+            protocol_features: vec![
+                "Variable-Length TLV".into(),
+                "Auto Length-Prefix Byte".into(),
+                "u16 LE Sample Rate".into(),
+                "Biometric Telemetry".into(),
+                "CRC-8/MAXIM-DOW".into(),
+            ],
+        },
     ]
 }
 
@@ -88,6 +104,7 @@ pub fn create_builtin_device(id: &str) -> Option<Box<dyn VirtualDevice>> {
         "kryptonpad-kbd" => Some(Box::new(KryptonPadKeyboard::new())),
         "aurascale-ble" => Some(Box::new(AuraScaleSensor::new())),
         "breezenet-ac" => Some(Box::new(BreezeNetSmartAc::new())),
+        "novaring-tlv" => Some(Box::new(NovaRingSmartSensor::new())),
         _ => None,
     }
 }
@@ -876,6 +893,238 @@ impl VirtualDevice for BreezeNetSmartAc {
                 value: ActionValue::Toggle(true),
             },
         );
+
+        session
+    }
+}
+
+// ============================================================================
+// Device 5: NovaRing BLE Biometric Ring (Variable-Length TLV + Length-Prefix + CRC-8/MAXIM)
+// ============================================================================
+
+pub struct NovaRingSmartSensor {
+    pub haptic_mode: u8,
+    pub sample_rate_hz: u16,
+    pub ring_led: (u8, u8, u8),
+    pub heart_rate_bpm: u8,
+    pub spo2_pct: u8,
+    pub skin_temp_c: f64,
+    crc8: ChecksumAlgorithm,
+    tick: usize,
+}
+
+impl Default for NovaRingSmartSensor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NovaRingSmartSensor {
+    #[must_use]
+    pub fn new() -> Self {
+        let crc8 = crc8_catalog()
+            .into_iter()
+            .find(|p| p.name == "CRC-8/MAXIM-DOW")
+            .map(ChecksumAlgorithm::Crc8)
+            .unwrap_or(ChecksumAlgorithm::Xor8);
+        Self {
+            haptic_mode: 0,
+            sample_rate_hz: 50,
+            ring_led: (0, 200, 120),
+            heart_rate_bpm: 72,
+            spo2_pct: 98,
+            skin_temp_c: 36.6,
+            crc8,
+            tick: 0,
+        }
+    }
+
+    fn build_tlv(&self, opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let len_byte = (1 + payload.len()) as u8; // opcode + payload (frame.len() - 3)
+        let mut frame = vec![0xAA, len_byte, opcode];
+        frame.extend_from_slice(payload);
+        let chk = compute(&self.crc8, &frame[1..], Endianness::Big);
+        frame.extend_from_slice(&chk);
+        frame
+    }
+
+    fn encode_vitals(&self, bpm: u8, spo2: u8, temp_c: f64) -> Vec<u8> {
+        let raw_temp = (temp_c * 10.0).round() as u16;
+        let mut frame = vec![0xBB, 0x05, bpm, spo2];
+        frame.extend_from_slice(&raw_temp.to_le_bytes());
+        let chk = compute(&self.crc8, &frame[1..], Endianness::Big);
+        frame.extend_from_slice(&chk);
+        frame
+    }
+}
+
+impl VirtualDevice for NovaRingSmartSensor {
+    fn id(&self) -> &str {
+        "novaring-tlv"
+    }
+
+    fn name(&self) -> &str {
+        "NovaRing BLE Biometric Ring"
+    }
+
+    fn description(&self) -> &str {
+        "Variable-length TLV smart ring with automatic length prefix, vitals telemetry, and CRC-8/MAXIM-DOW."
+    }
+
+    fn transport(&self) -> TransportKind {
+        TransportKind::BleGatt
+    }
+
+    fn handle_tx(&mut self, _endpoint: &str, payload: &[u8]) -> Option<Vec<u8>> {
+        if payload.len() < 5 || payload[0] != 0xAA {
+            return Some(vec![0xAA, 0xFF, 0x01]);
+        }
+        let expected_len_byte = payload.len() - 3;
+        if usize::from(payload[1]) != expected_len_byte {
+            return Some(vec![0xAA, 0xFF, 0x02]); // NACK: length prefix mismatch
+        }
+        let crc_idx = payload.len() - 1;
+        if !verify(
+            &self.crc8,
+            &payload[1..crc_idx],
+            Endianness::Big,
+            &payload[crc_idx..],
+        )
+        .unwrap_or(false)
+        {
+            return Some(vec![0xAA, 0xFF, 0x03]); // NACK: bad CRC-8
+        }
+
+        match payload[2] {
+            0x10 if payload.len() == 5 => {
+                self.haptic_mode = payload[3];
+                Some(vec![0xAA, 0x02, 0x90, payload[3]])
+            }
+            0x11 if payload.len() == 6 => {
+                self.sample_rate_hz = u16::from_le_bytes([payload[3], payload[4]]);
+                Some(vec![0xAA, 0x02, 0x91, 0x00])
+            }
+            0x12 if payload.len() == 7 => {
+                self.ring_led = (payload[3], payload[4], payload[5]);
+                Some(vec![0xAA, 0x02, 0x92, 0x00])
+            }
+            _ => Some(vec![0xAA, 0xFF, 0x04]),
+        }
+    }
+
+    fn emit_telemetry(&mut self) -> Vec<CapturedPacket> {
+        self.tick += 1;
+        let frame = self.encode_vitals(self.heart_rate_bpm, self.spo2_pct, self.skin_temp_c);
+        vec![CapturedPacket {
+            seq: self.tick,
+            timestamp_us: self.tick as u64 * 500_000,
+            direction: Direction::DeviceToHost,
+            endpoint: "0000aa02-0000-1000-8000-00805f9b34fb".to_string(),
+            payload: frame,
+            action: None,
+        }]
+    }
+
+    fn state_snapshot(&self) -> serde_json::Value {
+        let haptic = match self.haptic_mode {
+            0 => "off",
+            1 => "pulse",
+            2 => "double",
+            3 => "sos",
+            _ => "unknown",
+        };
+        json!({
+            "haptic_mode": haptic,
+            "sample_rate_hz": self.sample_rate_hz,
+            "ring_led": format!("#{:02X}{:02X}{:02X}", self.ring_led.0, self.ring_led.1, self.ring_led.2),
+            "heart_rate_bpm": self.heart_rate_bpm,
+            "spo2_pct": self.spo2_pct,
+            "skin_temp_c": self.skin_temp_c
+        })
+    }
+
+    fn run_vendor_guided_capture(&mut self) -> CaptureSession {
+        let tx_ep = "0000aa01-0000-1000-8000-00805f9b34fb";
+        let rx_ep = "0000aa02-0000-1000-8000-00805f9b34fb";
+        let mut session = CaptureSession::new("cap-novaring", self.name(), self.transport());
+        session.device_hint = Some("NR-3 TLV BLE".to_string());
+        let mut ts = 1000u64;
+
+        let mut step = |dev: &mut Self, pkt: Vec<u8>, label: ActionLabel| {
+            let rx = dev.handle_tx(tx_ep, &pkt);
+            session.push_packet(ts, Direction::HostToDevice, tx_ep, pkt, Some(label));
+            ts += 20_000;
+            if let Some(reply) = rx {
+                session.push_packet(ts, Direction::DeviceToHost, tx_ep, reply, None);
+                ts += 20_000;
+            }
+        };
+
+        // 5-byte Haptic Enum commands (len byte = 0x02)
+        for (name, val) in [("off", 0u8), ("pulse", 1), ("double", 2), ("sos", 3)] {
+            let pkt = self.build_tlv(0x10, &[val]);
+            step(
+                self,
+                pkt,
+                ActionLabel {
+                    action_id: "haptic_mode".into(),
+                    value: ActionValue::Enum(name.into()),
+                },
+            );
+        }
+
+        // 6-byte u16 LE Sample Rate commands (len byte = 0x03)
+        for hz in [25u16, 100, 250, 500] {
+            let pkt = self.build_tlv(0x11, &hz.to_le_bytes());
+            step(
+                self,
+                pkt,
+                ActionLabel {
+                    action_id: "sample_rate_hz".into(),
+                    value: ActionValue::Slider(f64::from(hz)),
+                },
+            );
+        }
+
+        // 7-byte RGB LED commands (len byte = 0x04)
+        for (r, g, b) in [(255, 0, 0), (0, 255, 0), (0, 0, 255), (40, 220, 180)] {
+            let pkt = self.build_tlv(0x12, &[r, g, b]);
+            step(
+                self,
+                pkt,
+                ActionLabel {
+                    action_id: "ring_led".into(),
+                    value: ActionValue::Rgb { r, g, b },
+                },
+            );
+        }
+
+        // Biometric Telemetry RX frames
+        let vitals: [(u8, u8, f64); 5] = [
+            (62, 99, 36.1),
+            (74, 98, 36.5),
+            (88, 97, 36.8),
+            (105, 96, 37.2),
+            (122, 95, 37.6),
+        ];
+        for (bpm, spo2, temp) in vitals {
+            let frame = self.encode_vitals(bpm, spo2, temp);
+            let mut map = BTreeMap::new();
+            map.insert("heart_rate_bpm".to_string(), f64::from(bpm));
+            map.insert("spo2_pct".to_string(), f64::from(spo2));
+            map.insert("skin_temp_c".to_string(), temp);
+            session.push_packet(
+                ts,
+                Direction::DeviceToHost,
+                rx_ep,
+                frame,
+                Some(ActionLabel {
+                    action_id: "biometric_vitals".into(),
+                    value: ActionValue::Telemetry(map),
+                }),
+            );
+            ts += 100_000;
+        }
 
         session
     }

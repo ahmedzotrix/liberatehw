@@ -11,9 +11,12 @@ use liberatehw_spec::{
 };
 use liberatehw_transport::{LanUdpAdapter, TransportAdapter};
 use liberatehw_virtual::{
-    BreezeNetSmartAc, ChaosProfile, KryptonPadKeyboard, LuminaGlowLamp, SpecTwinRuntime,
-    VirtualDevice, builtin_device_catalog, spawn_udp_twin,
+    BreezeNetSmartAc, ChaosProfile, KryptonPadKeyboard, LuminaGlowLamp, NovaRingSmartSensor,
+    SpecTwinRuntime, VirtualDevice, builtin_device_catalog, spawn_tcp_twin, spawn_udp_twin,
+    spawn_usbip_twin,
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 fn simple_ac_spec() -> HwSpec {
     HwSpec {
@@ -71,7 +74,7 @@ fn simple_ac_spec() -> HwSpec {
 
 #[test]
 fn test_builtin_catalog_and_guided_captures_non_empty() {
-    assert_eq!(builtin_device_catalog().len(), 4);
+    assert_eq!(builtin_device_catalog().len(), 5);
     let mut lamp = LuminaGlowLamp::new();
     let cap_lamp = lamp.run_vendor_guided_capture();
     assert!(cap_lamp.packets.len() >= 15);
@@ -83,6 +86,10 @@ fn test_builtin_catalog_and_guided_captures_non_empty() {
     let mut ac = BreezeNetSmartAc::new();
     let cap_ac = ac.run_vendor_guided_capture();
     assert!(cap_ac.packets.len() >= 15);
+
+    let mut ring = NovaRingSmartSensor::new();
+    let cap_ring = ring.run_vendor_guided_capture();
+    assert!(cap_ring.packets.len() >= 15);
 }
 
 #[test]
@@ -168,4 +175,110 @@ async fn test_twin_udp_server_responds_to_external_client() {
     let state = handle.runtime.lock().await.state().clone();
     assert_eq!(state.get("temp"), Some(&FieldValue::Float(28.0)));
     handle.stop();
+}
+
+#[tokio::test]
+async fn test_twin_tcp_and_usbip_v1_1_1_protocol_roundtrip() {
+    let spec = simple_ac_spec();
+    let mut vals = BTreeMap::new();
+    vals.insert("temp".to_string(), FieldValue::Float(29.0));
+    let frame = encode_command(&spec, "set_ac", &vals, None).unwrap();
+
+    // 1. TCP Twin round-trip
+    let tcp_handle = spawn_tcp_twin(
+        "127.0.0.1:0".parse().unwrap(),
+        spec.clone(),
+        ChaosProfile::default(),
+    )
+    .await
+    .unwrap();
+    let mut tcp = TcpStream::connect(tcp_handle.local_addr).await.unwrap();
+    tcp.write_all(&frame).await.unwrap();
+    let mut buf = [0u8; 32];
+    let n = tcp.read(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], &[0x7E, 0x81, 0x00]);
+    tcp_handle.stop();
+
+    // 2. USB/IP v1.1.1 Twin: OP_REQ_DEVLIST -> OP_REQ_IMPORT -> OUT URB -> IN URB
+    let usbip_handle = spawn_usbip_twin(
+        "127.0.0.1:0".parse().unwrap(),
+        spec,
+        ChaosProfile::default(),
+    )
+    .await
+    .unwrap();
+
+    // DEVLIST check
+    {
+        let mut s = TcpStream::connect(usbip_handle.local_addr).await.unwrap();
+        let mut req = Vec::new();
+        req.extend_from_slice(&0x0111u16.to_be_bytes());
+        req.extend_from_slice(&0x8005u16.to_be_bytes());
+        req.extend_from_slice(&0u32.to_be_bytes());
+        s.write_all(&req).await.unwrap();
+
+        let mut hdr = [0u8; 12];
+        s.read_exact(&mut hdr).await.unwrap();
+        assert_eq!(u16::from_be_bytes([hdr[0], hdr[1]]), 0x0111);
+        assert_eq!(u16::from_be_bytes([hdr[2], hdr[3]]), 0x0005); // OP_REP_DEVLIST
+        assert_eq!(u32::from_be_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]), 1);
+    }
+
+    // IMPORT "1-1" + SUBMIT OUT URB + SUBMIT IN URB
+    {
+        let mut s = TcpStream::connect(usbip_handle.local_addr).await.unwrap();
+        let mut imp = Vec::new();
+        imp.extend_from_slice(&0x0111u16.to_be_bytes());
+        imp.extend_from_slice(&0x8003u16.to_be_bytes());
+        imp.extend_from_slice(&0u32.to_be_bytes());
+        let mut busid = [0u8; 32];
+        busid[..3].copy_from_slice(b"1-1");
+        imp.extend_from_slice(&busid);
+        s.write_all(&imp).await.unwrap();
+
+        let mut imp_rep = [0u8; 320];
+        s.read_exact(&mut imp_rep).await.unwrap();
+        assert_eq!(u16::from_be_bytes([imp_rep[2], imp_rep[3]]), 0x0003); // OP_REP_IMPORT
+        assert_eq!(
+            u32::from_be_bytes([imp_rep[4], imp_rep[5], imp_rep[6], imp_rep[7]]),
+            0
+        );
+
+        // OUT URB carrying `frame`
+        let mut urb_out = vec![0u8; 48];
+        urb_out[0..4].copy_from_slice(&1u32.to_be_bytes()); // USBIP_CMD_SUBMIT
+        urb_out[4..8].copy_from_slice(&10u32.to_be_bytes()); // seqnum
+        urb_out[12..16].copy_from_slice(&0u32.to_be_bytes()); // DIR_OUT
+        urb_out[16..20].copy_from_slice(&1u32.to_be_bytes()); // ep 1
+        urb_out[24..28].copy_from_slice(&(frame.len() as u32).to_be_bytes());
+        urb_out.extend_from_slice(&frame);
+        s.write_all(&urb_out).await.unwrap();
+
+        let mut ret_out = [0u8; 48];
+        s.read_exact(&mut ret_out).await.unwrap();
+        assert_eq!(
+            u32::from_be_bytes([ret_out[0], ret_out[1], ret_out[2], ret_out[3]]),
+            3
+        ); // RET_SUBMIT
+
+        // IN URB reading ACK reply
+        let mut urb_in = vec![0u8; 48];
+        urb_in[0..4].copy_from_slice(&1u32.to_be_bytes());
+        urb_in[4..8].copy_from_slice(&11u32.to_be_bytes());
+        urb_in[12..16].copy_from_slice(&1u32.to_be_bytes()); // DIR_IN
+        urb_in[16..20].copy_from_slice(&1u32.to_be_bytes()); // ep 1
+        urb_in[24..28].copy_from_slice(&64u32.to_be_bytes());
+        s.write_all(&urb_in).await.unwrap();
+
+        let mut ret_in = [0u8; 48];
+        s.read_exact(&mut ret_in).await.unwrap();
+        let actual = u32::from_be_bytes([ret_in[24], ret_in[25], ret_in[26], ret_in[27]]) as usize;
+        let mut ack = vec![0u8; actual];
+        s.read_exact(&mut ack).await.unwrap();
+        assert_eq!(ack, vec![0x7E, 0x81, 0x00]);
+    }
+
+    let state = usbip_handle.runtime.lock().await.state().clone();
+    assert_eq!(state.get("temp"), Some(&FieldValue::Float(29.0)));
+    usbip_handle.stop();
 }

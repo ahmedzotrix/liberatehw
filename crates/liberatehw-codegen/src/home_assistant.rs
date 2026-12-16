@@ -22,7 +22,10 @@ pub fn generate_home_assistant(spec: &HwSpec) -> Result<Vec<GeneratedFile>, Code
     for cmd in &spec.commands {
         let cmd_slug = to_snake_ident(&cmd.id);
         for field in &cmd.fields {
-            if matches!(field.kind, FieldKind::SequenceCounter { .. }) {
+            if matches!(
+                field.kind,
+                FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. }
+            ) {
                 continue;
             }
             let fslug = to_snake_ident(&field.name);
@@ -88,7 +91,7 @@ pub fn generate_home_assistant(spec: &HwSpec) -> Result<Vec<GeneratedFile>, Code
                         "device": device_block,
                     }),
                 ),
-                FieldKind::SequenceCounter { .. } => continue,
+                FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. } => continue,
             };
 
             payload["availability_topic"] = json!(format!("{base_topic}/availability"));

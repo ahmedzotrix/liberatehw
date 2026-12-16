@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Translations } from "../i18n/translations";
-import type { CommandSpec, FieldSpec, FieldValue, HwSpec } from "../types";
+import type { CommandSpec, FieldSpec, FieldValue, HwSpec, StreamEvent } from "../types";
 import { api } from "../lib/api";
 import { LtrToken } from "../components/LtrToken";
 
@@ -16,6 +16,9 @@ interface LiveControllerViewProps {
   specYaml: string;
   activeVirtualId?: string;
   deviceState: Record<string, unknown>;
+  streamEvents: StreamEvent[];
+  wsConnected: boolean;
+  onClearStream: () => void;
   onStateChange: (state: Record<string, unknown>) => void;
   onGoCapture: () => void;
 }
@@ -36,6 +39,7 @@ function defaultForField(f: FieldSpec): FieldValue {
     case "color_rgb":
       return { kind: "rgb", value: { r: 220, g: 92, b: 36 } };
     case "sequence_counter":
+    case "length_field":
       return { kind: "u_int", value: 0 };
   }
 }
@@ -50,6 +54,9 @@ export function LiveControllerView({
   specYaml,
   activeVirtualId,
   deviceState,
+  streamEvents,
+  wsConnected,
+  onClearStream,
   onStateChange,
   onGoCapture,
 }: LiveControllerViewProps) {
@@ -64,7 +71,7 @@ export function LiveControllerView({
     for (const cmd of spec.commands) {
       init[cmd.id] = {};
       for (const field of cmd.fields) {
-        if (field.kind.type !== "sequence_counter") {
+        if (field.kind.type !== "sequence_counter" && field.kind.type !== "length_field") {
           init[cmd.id][field.name] = defaultForField(field);
         }
       }
@@ -146,7 +153,9 @@ export function LiveControllerView({
 
               <div className="control-group">
                 {cmd.fields
-                  .filter((f) => f.kind.type !== "sequence_counter")
+                  .filter(
+                    (f) => f.kind.type !== "sequence_counter" && f.kind.type !== "length_field"
+                  )
                   .map((field) => {
                     const current = formState[cmd.id]?.[field.name] ?? defaultForField(field);
                     return (
@@ -252,7 +261,7 @@ export function LiveControllerView({
             <div className="panel-header">
               <h2 className="section-heading">{t.deviceStateHeading}</h2>
             </div>
-            <pre className="code-block">{JSON.stringify(deviceState, null, 2)}</pre>
+            <pre className="code-block code-block-compact">{JSON.stringify(deviceState, null, 2)}</pre>
           </section>
 
           {telemetry.length > 0 && (
@@ -260,7 +269,7 @@ export function LiveControllerView({
               <div className="panel-header">
                 <h2 className="section-heading">{t.telemetryHeading}</h2>
               </div>
-              <pre className="code-block">{JSON.stringify(telemetry, null, 2)}</pre>
+              <pre className="code-block code-block-compact">{JSON.stringify(telemetry, null, 2)}</pre>
             </section>
           )}
 
@@ -301,6 +310,50 @@ export function LiveControllerView({
           </section>
         </div>
       </div>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <span className={`ws-dot ${wsConnected ? "live" : ""}`} aria-hidden="true" />
+            <h2 className="section-heading">{t.wsBusHeading}</h2>
+          </div>
+          {streamEvents.length > 0 && (
+            <button type="button" className="btn" onClick={onClearStream}>
+              {t.wsClear}
+            </button>
+          )}
+        </div>
+        {streamEvents.length === 0 ? (
+          <p className="section-note">{t.wsEmpty}</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t.colKind}</th>
+                  <th>{t.colPayload}</th>
+                  <th>{t.colNote}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {streamEvents.slice(0, 10).map((ev, idx) => (
+                  <tr key={`${ev.kind}-${ev.hex}-${idx}`}>
+                    <td>
+                      <LtrToken mono>{ev.kind}</LtrToken>
+                    </td>
+                    <td>
+                      <LtrToken mono>{ev.hex}</LtrToken>
+                    </td>
+                    <td>
+                      <LtrToken mono>{ev.note}</LtrToken>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </>
   );
 }

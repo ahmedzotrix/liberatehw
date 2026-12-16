@@ -1,0 +1,97 @@
+name: Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-ui:
+    name: Build Studio UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-ui-dist
+          path: ui/dist
+
+  build-release:
+    name: Build ${{ matrix.asset_name }}
+    needs: build-ui
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset_name: liberatehw-x86_64-unknown-linux-gnu.tar.gz
+            bin_name: liberatehw
+            archive: tar
+          - os: windows-latest
+            asset_name: liberatehw-x86_64-pc-windows-msvc.zip
+            bin_name: liberatehw.exe
+            archive: zip
+          - os: macos-latest
+            asset_name: liberatehw-aarch64-apple-darwin.tar.gz
+            bin_name: liberatehw
+            archive: tar
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-ui-dist
+          path: ui/dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary
+        run: cargo build --release -p liberatehw-cli
+      - name: Package archive (Unix)
+        if: matrix.archive == 'tar'
+        run: |
+          mkdir -p dist
+          tar -czf "dist/${{ matrix.asset_name }}" -C target/release "${{ matrix.bin_name }}"
+      - name: Package archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target/release/${{ matrix.bin_name }}" -DestinationPath "dist/${{ matrix.asset_name }}" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: dist/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+      - name: Attach binaries to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

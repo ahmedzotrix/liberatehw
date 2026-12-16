@@ -1,0 +1,98 @@
+schema_version: "1.0"
+device:
+  id: magichome-wifi-rgb
+  name: MagicHome / Flux-LED Wi-Fi RGBW Controller
+  vendor: Zengge / MagicHome
+  model: ZJ-WFMN-A
+  category: lighting
+  description: Documented local TCP port 5577 binary protocol for MagicHome / Flux-LED RGBW Wi-Fi controllers with Sum-8 framing checksum
+  transport: lan_tcp
+  fingerprint:
+    default_port: 5577
+handshake: []
+commands:
+  - id: set_power
+    name: Set Power
+    endpoint: "tcp:5577"
+    frame_len: 4
+    template_hex: "71 23 0F A3"
+    constant_mask: [true, false, true, false]
+    fields:
+      - name: power
+        label: Power
+        offset: 1
+        kind:
+          type: bool
+          true_value: 35
+          false_value: 36
+        default_value:
+          kind: bool
+          value: true
+    checksum:
+      algorithm:
+        kind: sum8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+  - id: set_color
+    name: Set RGB Color
+    endpoint: "tcp:5577"
+    frame_len: 8
+    template_hex: "31 FF 80 00 00 F0 0F AF"
+    constant_mask: [true, false, false, false, true, true, true, false]
+    fields:
+      - name: color
+        label: RGB Color
+        offset: 1
+        kind:
+          type: color_rgb
+        default_value:
+          kind: rgb
+          value:
+            r: 255
+            g: 128
+            b: 0
+    checksum:
+      algorithm:
+        kind: sum8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+  - id: set_warm_white
+    name: Set Warm White Channel
+    endpoint: "tcp:5577"
+    frame_len: 8
+    template_hex: "31 00 00 00 C8 0F 0F 17"
+    constant_mask: [true, true, true, true, false, true, true, false]
+    fields:
+      - name: warm_white
+        label: Warm White
+        offset: 4
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 0
+        raw_max: 255
+        ui_min: 0.0
+        ui_max: 255.0
+        default_value:
+          kind: float
+          value: 200.0
+    checksum:
+      algorithm:
+        kind: sum8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

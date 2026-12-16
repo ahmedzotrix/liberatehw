@@ -1,0 +1,207 @@
+schema_version: '1.0'
+device:
+  id: novaring_ble_biometric_ring
+  name: NovaRing BLE Biometric Ring
+  vendor: Inferred
+  model: NR-3 TLV BLE
+  category: climate
+  description: Automatically inferred by LiberateHW from 29 captured packets
+  transport: ble_gatt
+  fingerprint: {}
+handshake: []
+commands:
+- id: set_haptic_mode
+  name: Set Haptic Mode
+  endpoint: 0000aa01-0000-1000-8000-00805f9b34fb
+  frame_len: 5
+  template_hex: AA 02 10 00 A3
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  fields:
+  - name: len_1
+    label: Frame Length
+    offset: 1
+    kind:
+      type: length_field
+      bytes: 1
+      endian: big
+      overhead_offset: -3
+    unit: B
+  - name: haptic_mode
+    label: Haptic Mode
+    offset: 3
+    kind:
+      type: enum
+      variants:
+        double: 2
+        off: 0
+        pulse: 1
+        sos: 3
+    default_value:
+      kind: enum
+      value: off
+  checksum:
+    algorithm:
+      kind: crc8
+      name: CRC-8/MAXIM-DOW
+      poly: 49
+      init: 0
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 1
+      trailer_bytes: 0
+      field_len: 1
+      endian: big
+  expected_ack_prefix_hex: AA 02 90
+- id: set_sample_rate_hz
+  name: Set Sample Rate Hz
+  endpoint: 0000aa01-0000-1000-8000-00805f9b34fb
+  frame_len: 6
+  template_hex: AA 03 11 19 00 37
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  - false
+  fields:
+  - name: len_1
+    label: Frame Length
+    offset: 1
+    kind:
+      type: length_field
+      bytes: 1
+      endian: big
+      overhead_offset: -3
+    unit: B
+  - name: sample_rate_hz
+    label: Sample Rate Hz
+    offset: 3
+    kind:
+      type: u_int
+      bytes: 2
+      endian: little
+    raw_min: 25
+    raw_max: 500
+    default_value:
+      kind: float
+      value: 25.0
+  checksum:
+    algorithm:
+      kind: crc8
+      name: CRC-8/MAXIM-DOW
+      poly: 49
+      init: 0
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 1
+      trailer_bytes: 0
+      field_len: 1
+      endian: big
+  expected_ack_prefix_hex: AA 02 91
+- id: set_ring_led
+  name: Set Ring Led
+  endpoint: 0000aa01-0000-1000-8000-00805f9b34fb
+  frame_len: 7
+  template_hex: AA 04 12 FF 00 00 F2
+  constant_mask:
+  - true
+  - true
+  - true
+  - false
+  - false
+  - false
+  - false
+  fields:
+  - name: len_1
+    label: Frame Length
+    offset: 1
+    kind:
+      type: length_field
+      bytes: 1
+      endian: big
+      overhead_offset: -3
+    unit: B
+  - name: ring_led
+    label: Ring Led
+    offset: 3
+    kind:
+      type: color_rgb
+    default_value:
+      kind: rgb
+      value:
+        r: 255
+        g: 0
+        b: 0
+  checksum:
+    algorithm:
+      kind: crc8
+      name: CRC-8/MAXIM-DOW
+      poly: 49
+      init: 0
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 1
+      trailer_bytes: 0
+      field_len: 1
+      endian: big
+  expected_ack_prefix_hex: AA 02 92
+telemetry:
+- id: biometric_vitals
+  name: Biometric Vitals
+  endpoint: 0000aa02-0000-1000-8000-00805f9b34fb
+  min_len: 7
+  match_prefix_hex: BB 05
+  fields:
+  - name: heart_rate_bpm
+    label: Heart Rate Bpm
+    offset: 2
+    kind:
+      type: u_int
+      bytes: 1
+      endian: big
+  - name: skin_temp_c
+    label: Skin Temp C
+    offset: 4
+    kind:
+      type: u_int
+      bytes: 1
+      endian: big
+    scale: 0.1
+    value_offset: 25.6
+  - name: spo2_pct
+    label: Spo2 Pct
+    offset: 3
+    kind:
+      type: u_int
+      bytes: 1
+      endian: big
+  checksum:
+    algorithm:
+      kind: crc8
+      name: CRC-8/MAXIM-DOW
+      poly: 49
+      init: 0
+      ref_in: true
+      ref_out: true
+      xor_out: 0
+    placement:
+      range_start: 1
+      trailer_bytes: 0
+      field_len: 1
+      endian: big
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

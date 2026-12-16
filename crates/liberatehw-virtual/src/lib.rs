@@ -5,6 +5,7 @@
 pub mod chaos;
 pub mod devices;
 pub mod twin;
+pub mod usbip;
 
 use std::time::Duration;
 
@@ -16,10 +17,11 @@ use serde::{Deserialize, Serialize};
 
 pub use chaos::ChaosProfile;
 pub use devices::{
-    AuraScaleSensor, BreezeNetSmartAc, KryptonPadKeyboard, LuminaGlowLamp, VirtualDeviceInfo,
-    builtin_device_catalog, create_builtin_device,
+    AuraScaleSensor, BreezeNetSmartAc, KryptonPadKeyboard, LuminaGlowLamp, NovaRingSmartSensor,
+    VirtualDeviceInfo, builtin_device_catalog, create_builtin_device,
 };
-pub use twin::{SpecTwinRuntime, TwinServerHandle, spawn_udp_twin};
+pub use twin::{SpecTwinRuntime, TwinServerHandle, spawn_tcp_twin, spawn_udp_twin};
+pub use usbip::spawn_usbip_twin;
 
 /// Interface implemented by every simulated proprietary device and generic virtual twin.
 pub trait VirtualDevice: Send + Sync {

@@ -4,6 +4,7 @@ import type {
   HostDevicesResponse,
   HwSpec,
   InferenceReport,
+  StreamEvent,
   VerificationReport,
   VirtualDeviceInfo,
 } from "./types";
@@ -34,6 +35,8 @@ export function App() {
   const [specYaml, setSpecYaml] = useState<string>("");
   const [deviceState, setDeviceState] = useState<Record<string, unknown>>({});
   const [verification, setVerification] = useState<VerificationReport | null>(null);
+  const [streamEvents, setStreamEvents] = useState<StreamEvent[]>([]);
+  const [wsConnected, setWsConnected] = useState(false);
 
   const t = TRANSLATIONS[lang];
 
@@ -54,6 +57,52 @@ export function App() {
   useEffect(() => {
     void api.getVirtualDevices().then(setVirtualDevices).catch(() => {});
     void api.getHostDevices().then(setHostDevices).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${protocol}//${window.location.host}/ws/stream`;
+    let socket: WebSocket | null = null;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+
+    function connect() {
+      if (closed) return;
+      try {
+        socket = new WebSocket(wsUrl);
+        socket.onopen = () => {
+          if (!closed) setWsConnected(true);
+        };
+        socket.onclose = () => {
+          if (!closed) {
+            setWsConnected(false);
+            reconnectTimer = window.setTimeout(connect, 2500);
+          }
+        };
+        socket.onerror = () => {
+          socket?.close();
+        };
+        socket.onmessage = (ev) => {
+          try {
+            const parsed = JSON.parse(String(ev.data)) as StreamEvent;
+            if (parsed && typeof parsed.hex === "string") {
+              setStreamEvents((prev) => [parsed, ...prev.slice(0, 24)]);
+            }
+          } catch {
+            // Ignore malformed stream frames.
+          }
+        };
+      } catch {
+        setWsConnected(false);
+      }
+    }
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      socket?.close();
+    };
   }, []);
 
   const navItems: Array<{ id: PageId; label: string }> = [
@@ -109,7 +158,7 @@ export function App() {
               <LtrToken>LiberateHW</LtrToken>
             </div>
             <div className="brand-version">
-              <LtrToken mono>v0.1.0 · .hwspec 1.0</LtrToken>
+              <LtrToken mono>v1.0.0 · .hwspec 1.0</LtrToken>
             </div>
           </div>
         </div>
@@ -169,6 +218,10 @@ export function App() {
             <p className="page-subtitle">{pageMeta[page].subtitle}</p>
           </div>
           <div className="status-strip">
+            <span className="status-tag">
+              <span className={`ws-dot ${wsConnected ? "live" : ""}`} aria-hidden="true" />
+              {wsConnected ? t.wsConnected : t.wsDisconnected}
+            </span>
             <span className="status-tag">{t.statusEngineReady}</span>
             {spec && (
               <span className={`status-tag ${verification?.verified ? "verified" : ""}`}>
@@ -208,6 +261,9 @@ export function App() {
               specYaml={specYaml}
               activeVirtualId={activeVirtualId}
               deviceState={deviceState}
+              streamEvents={streamEvents}
+              wsConnected={wsConnected}
+              onClearStream={() => setStreamEvents([])}
               onStateChange={setDeviceState}
               onGoCapture={() => setPage("capture")}
             />

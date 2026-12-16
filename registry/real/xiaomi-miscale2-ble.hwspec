@@ -1,0 +1,72 @@
+schema_version: "1.0"
+device:
+  id: xiaomi-miscale2-ble
+  name: Xiaomi Mi Scale 2 (BLE Weight Telemetry)
+  vendor: Xiaomi / Anhui Huami
+  model: XMTZC04HM
+  category: sensor
+  description: Standard BLE GATT Weight Scale Measurement (0x2A9D) decoder for Xiaomi Mi Scale 2 with 0.005 kg raw resolution and stabilization flags
+  transport: ble_gatt
+  fingerprint:
+    ble_service_uuids:
+      - "0000181d-0000-1000-8000-00805f9b34fb"
+    ble_name_prefix: MIBFS
+handshake: []
+commands:
+  - id: set_display_unit
+    name: Set Scale Display Unit
+    endpoint: "00002a9e-0000-1000-8000-00805f9b34fb"
+    frame_len: 4
+    template_hex: "06 04 00 00"
+    constant_mask: [true, true, true, false]
+    fields:
+      - name: unit_mode
+        label: Display Unit
+        offset: 3
+        kind:
+          type: enum
+          variants:
+            kilograms: 0
+            jin: 1
+            pounds: 2
+        default_value:
+          kind: enum
+          value: kilograms
+telemetry:
+  - id: weight_measurement
+    name: Weight Scale Measurement
+    endpoint: "00002a9d-0000-1000-8000-00805f9b34fb"
+    min_len: 10
+    match_prefix_hex: ""
+    fields:
+      - name: lbs_unit
+        label: Imperial Unit
+        offset: 0
+        kind:
+          type: bit_flag
+          bit: 0
+      - name: stabilized
+        label: Weight Stabilized
+        offset: 0
+        kind:
+          type: bit_flag
+          bit: 5
+      - name: weight_removed
+        label: Load Removed
+        offset: 0
+        kind:
+          type: bit_flag
+          bit: 7
+      - name: weight_kg
+        label: Body Weight
+        offset: 1
+        kind:
+          type: u_int
+          bytes: 2
+          endian: little
+        scale: 0.005
+        unit: "kg"
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 200
+  forbidden_prefixes_hex: []

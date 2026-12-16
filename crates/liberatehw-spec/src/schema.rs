@@ -125,6 +125,15 @@ pub enum FieldKind {
         #[serde(default)]
         endian: Endianness,
     },
+    LengthField {
+        #[serde(default = "default_one_byte")]
+        bytes: usize,
+        #[serde(default)]
+        endian: Endianness,
+        /// Offset added to `frame.len()` to obtain the encoded length value (e.g. `-3` for payload-only length).
+        #[serde(default)]
+        overhead_offset: i32,
+    },
 }
 
 fn default_true_byte() -> u8 {
@@ -142,7 +151,8 @@ impl FieldKind {
         match self {
             Self::UInt { bytes, .. }
             | Self::Int { bytes, .. }
-            | Self::SequenceCounter { bytes, .. } => *bytes,
+            | Self::SequenceCounter { bytes, .. }
+            | Self::LengthField { bytes, .. } => *bytes,
             Self::Bool { .. } | Self::BitFlag { .. } | Self::Enum { .. } => 1,
             Self::ColorRgb => 3,
         }

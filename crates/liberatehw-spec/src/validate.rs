@@ -312,6 +312,15 @@ fn validate_fields(
                     });
                 }
             }
+            FieldKind::LengthField { bytes, .. } => {
+                if !matches!(*bytes, 1 | 2) {
+                    errors.push(ValidationError::UnsupportedFieldWidth {
+                        context: context.to_string(),
+                        field: field.name.clone(),
+                        width: *bytes,
+                    });
+                }
+            }
             FieldKind::BitFlag { bit } => {
                 if *bit > 7 {
                     errors.push(ValidationError::BitIndexOutOfRange {

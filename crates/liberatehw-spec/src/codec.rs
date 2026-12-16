@@ -95,6 +95,27 @@ pub fn encode_command(
                 };
                 write_uint(&mut frame, field.offset, *bytes, *endian, counter_val)?;
             }
+            FieldKind::LengthField {
+                bytes,
+                endian,
+                overhead_offset,
+            } => {
+                let needed = field
+                    .offset
+                    .checked_add(*bytes)
+                    .ok_or(CodecError::FrameTooShort {
+                        required: usize::MAX,
+                        actual: frame.len(),
+                    })?;
+                if frame.len() < needed {
+                    return Err(CodecError::FrameTooShort {
+                        required: needed,
+                        actual: frame.len(),
+                    });
+                }
+                let computed = (frame.len() as i64 + i64::from(*overhead_offset)).max(0) as u64;
+                write_uint(&mut frame, field.offset, *bytes, *endian, computed)?;
+            }
             _ => {
                 let value = values
                     .get(&field.name)
@@ -445,7 +466,8 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
             frame[field.offset + 1] = g;
             frame[field.offset + 2] = b;
         }
-        FieldKind::SequenceCounter { bytes, endian } => {
+        FieldKind::SequenceCounter { bytes, endian }
+        | FieldKind::LengthField { bytes, endian, .. } => {
             let v = match value {
                 FieldValue::UInt(v) => *v,
                 FieldValue::Int(v) => *v as u64,
@@ -523,7 +545,8 @@ fn read_field(frame: &[u8], field: &FieldSpec) -> Result<FieldValue, CodecError>
             g: frame[field.offset + 1],
             b: frame[field.offset + 2],
         }),
-        FieldKind::SequenceCounter { bytes, endian } => {
+        FieldKind::SequenceCounter { bytes, endian }
+        | FieldKind::LengthField { bytes, endian, .. } => {
             let raw = read_uint(frame, field.offset, *bytes, *endian)?;
             Ok(FieldValue::UInt(raw))
         }

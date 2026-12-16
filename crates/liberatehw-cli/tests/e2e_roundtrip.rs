@@ -86,7 +86,7 @@ async fn test_e2e_all_four_blackbox_devices_capture_infer_verify_compile_and_twi
         assert!(twin_ack.is_some());
         assert_eq!(twin.metrics().valid_commands, 1);
 
-        // Verify telemetry decoding on AuraScale
+        // Verify telemetry decoding on AuraScale and NovaRing TLV
         if meta.id == "aurascale-ble" {
             let mut scale = create_builtin_device("aurascale-ble").unwrap();
             let emitted = scale.emit_telemetry();
@@ -94,6 +94,28 @@ async fn test_e2e_all_four_blackbox_devices_capture_infer_verify_compile_and_twi
             let decoded = decode_telemetry(&report.spec, &emitted[0].payload).unwrap();
             assert_eq!(decoded.checksum_valid, Some(true));
             assert!(decoded.fields.contains_key("weight_kg"));
+        }
+        if meta.id == "novaring-tlv" {
+            // Confirm automatic variable-length LengthField detection!
+            assert!(
+                report
+                    .spec
+                    .commands
+                    .iter()
+                    .all(|c| c.fields.iter().any(|f| matches!(
+                        f.kind,
+                        liberatehw_spec::FieldKind::LengthField {
+                            overhead_offset: -3,
+                            ..
+                        }
+                    ))),
+                "NovaRing TLV must automatically detect length-prefix byte (overhead -3)"
+            );
+            let mut ring = create_builtin_device("novaring-tlv").unwrap();
+            let emitted = ring.emit_telemetry();
+            let decoded = decode_telemetry(&report.spec, &emitted[0].payload).unwrap();
+            assert_eq!(decoded.checksum_valid, Some(true));
+            assert!(decoded.fields.contains_key("heart_rate_bpm"));
         }
 
         // 5. Compile to ALL 5 codegen targets + verify ZIP export

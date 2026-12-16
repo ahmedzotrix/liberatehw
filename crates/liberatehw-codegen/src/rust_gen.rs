@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use liberatehw_checksum::{ChecksumAlgorithm, Endianness};
 use liberatehw_spec::validate::decode_clean_hex;
-use liberatehw_spec::{CommandSpec, FieldKind, HwSpec};
+use liberatehw_spec::{CommandSpec, FieldKind, HwSpec, TelemetrySpec};
 
 use crate::GeneratedFile;
 use crate::sanitize::{
@@ -47,6 +47,10 @@ pub fn generate_rust(spec: &HwSpec) -> Vec<GeneratedFile> {
         let fn_name = method_scope.alloc_snake(&format!("encode_{}", cmd.id));
         emit_rust_command(&mut out, cmd, &fn_name);
     }
+    for tel in &spec.telemetry {
+        let fn_name = method_scope.alloc_snake(&format!("decode_{}", tel.id));
+        emit_rust_telemetry(&mut out, tel, &fn_name);
+    }
     let _ = writeln!(out, "}}\n");
 
     out.push_str(RUST_CHECKSUM_HELPERS);
@@ -67,6 +71,7 @@ fn emit_rust_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
         let pname = field_scope.alloc_snake(&field.name);
         pnames.push(pname.clone());
         match &field.kind {
+            FieldKind::LengthField { .. } => {}
             FieldKind::UInt { .. } | FieldKind::Int { .. } => params.push(format!("{pname}: f64")),
             FieldKind::Bool { .. } | FieldKind::BitFlag { .. } => {
                 params.push(format!("{pname}: bool"))
@@ -274,6 +279,36 @@ fn emit_rust_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
                     }
                 }
             }
+            FieldKind::LengthField {
+                bytes,
+                endian,
+                overhead_offset,
+            } => {
+                let _ = writeln!(
+                    out,
+                    "        let __lhw_len = (__lhw_buf.len() as i64 + ({overhead_offset}_i64)).max(0) as u64;"
+                );
+                match (*bytes, *endian) {
+                    (2, Endianness::Big) => {
+                        let _ = writeln!(
+                            out,
+                            "        __lhw_buf[{off}..{}].copy_from_slice(&(__lhw_len as u16).to_be_bytes());",
+                            off + 2
+                        );
+                    }
+                    (2, Endianness::Little) => {
+                        let _ = writeln!(
+                            out,
+                            "        __lhw_buf[{off}..{}].copy_from_slice(&(__lhw_len as u16).to_le_bytes());",
+                            off + 2
+                        );
+                    }
+                    _ => {
+                        let _ =
+                            writeln!(out, "        __lhw_buf[{off}] = (__lhw_len & 0xFF) as u8;");
+                    }
+                }
+            }
         }
     }
 
@@ -318,6 +353,157 @@ fn emit_rust_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
     }
 
     let _ = writeln!(out, "        __lhw_buf\n    }}\n");
+}
+
+fn emit_rust_telemetry(out: &mut String, tel: &TelemetrySpec, fn_name: &str) {
+    let _ = writeln!(
+        out,
+        "    pub fn {fn_name}(&self, raw: &[u8]) -> Result<std::collections::BTreeMap<String, f64>, &'static str> {{"
+    );
+    let _ = writeln!(
+        out,
+        "        if raw.len() < {} {{ return Err(\"telemetry frame too short\"); }}",
+        tel.min_len
+    );
+    if let Some(prefix) = decode_clean_hex(&tel.match_prefix_hex)
+        && !prefix.is_empty()
+    {
+        let pbytes: Vec<String> = prefix.iter().map(|b| format!("0x{b:02X}")).collect();
+        let _ = writeln!(
+            out,
+            "        if !raw.starts_with(&[{}]) {{ return Err(\"telemetry prefix mismatch\"); }}",
+            pbytes.join(", ")
+        );
+    }
+    if let Some(chk) = &tel.checksum {
+        let start = chk.placement.range_start;
+        let suffix = chk.placement.field_len + chk.placement.trailer_bytes;
+        let flen = chk.placement.field_len;
+        let le = chk.placement.endian == Endianness::Little;
+        let call = match &chk.algorithm {
+            ChecksumAlgorithm::Xor8 => "vec![xor8(&raw[__lhw_range])]".to_string(),
+            ChecksumAlgorithm::Sum8 => "vec![sum8(&raw[__lhw_range])]".to_string(),
+            ChecksumAlgorithm::Sum8TwosComp => {
+                "vec![0u8.wrapping_sub(sum8(&raw[__lhw_range]))]".to_string()
+            }
+            ChecksumAlgorithm::Sum16 => format!("encode_u16(sum16(&raw[__lhw_range]), {le})"),
+            ChecksumAlgorithm::Fletcher16 => {
+                format!("encode_u16(fletcher16(&raw[__lhw_range]), {le})")
+            }
+            ChecksumAlgorithm::Crc8(p) => format!(
+                "vec![crc8(&raw[__lhw_range], 0x{:02X}, 0x{:02X}, {}, {}, 0x{:02X})]",
+                p.poly, p.init, p.ref_in, p.ref_out, p.xor_out
+            ),
+            ChecksumAlgorithm::Crc16(p) => format!(
+                "encode_u16(crc16(&raw[__lhw_range], 0x{:04X}, 0x{:04X}, {}, {}, 0x{:04X}), {le})",
+                p.poly, p.init, p.ref_in, p.ref_out, p.xor_out
+            ),
+            ChecksumAlgorithm::Crc32(p) => format!(
+                "encode_u32(crc32(&raw[__lhw_range], 0x{:08X}, 0x{:08X}, {}, {}, 0x{:08X}), {le})",
+                p.poly, p.init, p.ref_in, p.ref_out, p.xor_out
+            ),
+        };
+        let _ = writeln!(out, "        let __lhw_chk_pos = raw.len() - {suffix};");
+        let _ = writeln!(out, "        let __lhw_range = {start}..__lhw_chk_pos;");
+        let _ = writeln!(
+            out,
+            "        if raw[__lhw_chk_pos..__lhw_chk_pos + {flen}] != {call}[..] {{ return Err(\"telemetry checksum mismatch\"); }}"
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "        let mut out = std::collections::BTreeMap::new();"
+    );
+    for field in &tel.fields {
+        let key = escape_string_literal(&field.name);
+        let off = field.offset;
+        let scale = field.scale.unwrap_or(1.0);
+        let offset = field.value_offset.unwrap_or(0.0);
+        match &field.kind {
+            FieldKind::UInt { bytes, endian } => {
+                let expr = match (*bytes, *endian) {
+                    (1, _) => format!("f64::from(raw[{off}])"),
+                    (2, Endianness::Little) => {
+                        format!(
+                            "f64::from(u16::from_le_bytes([raw[{off}], raw[{}]]))",
+                            off + 1
+                        )
+                    }
+                    (2, Endianness::Big) => {
+                        format!(
+                            "f64::from(u16::from_be_bytes([raw[{off}], raw[{}]]))",
+                            off + 1
+                        )
+                    }
+                    (_, Endianness::Little) => format!(
+                        "f64::from(u32::from_le_bytes([raw[{off}], raw[{}], raw[{}], raw[{}]]))",
+                        off + 1,
+                        off + 2,
+                        off + 3
+                    ),
+                    (_, Endianness::Big) => format!(
+                        "f64::from(u32::from_be_bytes([raw[{off}], raw[{}], raw[{}], raw[{}]]))",
+                        off + 1,
+                        off + 2,
+                        off + 3
+                    ),
+                };
+                let _ = writeln!(
+                    out,
+                    "        out.insert(\"{key}\".to_string(), {expr} * {scale}_f64 + ({offset}_f64));"
+                );
+            }
+            FieldKind::Int { bytes, endian } => {
+                let expr = match (*bytes, *endian) {
+                    (1, _) => format!("f64::from(raw[{off}] as i8)"),
+                    (2, Endianness::Little) => {
+                        format!(
+                            "f64::from(i16::from_le_bytes([raw[{off}], raw[{}]]))",
+                            off + 1
+                        )
+                    }
+                    (2, Endianness::Big) => {
+                        format!(
+                            "f64::from(i16::from_be_bytes([raw[{off}], raw[{}]]))",
+                            off + 1
+                        )
+                    }
+                    (_, Endianness::Little) => format!(
+                        "f64::from(i32::from_le_bytes([raw[{off}], raw[{}], raw[{}], raw[{}]]))",
+                        off + 1,
+                        off + 2,
+                        off + 3
+                    ),
+                    (_, Endianness::Big) => format!(
+                        "f64::from(i32::from_be_bytes([raw[{off}], raw[{}], raw[{}], raw[{}]]))",
+                        off + 1,
+                        off + 2,
+                        off + 3
+                    ),
+                };
+                let _ = writeln!(
+                    out,
+                    "        out.insert(\"{key}\".to_string(), {expr} * {scale}_f64 + ({offset}_f64));"
+                );
+            }
+            FieldKind::BitFlag { bit } => {
+                let mask = 1u8 << *bit;
+                let _ = writeln!(
+                    out,
+                    "        out.insert(\"{key}\".to_string(), if (raw[{off}] & 0x{mask:02X}) != 0 {{ 1.0 }} else {{ 0.0 }});"
+                );
+            }
+            FieldKind::Bool { true_value, .. } => {
+                let _ = writeln!(
+                    out,
+                    "        out.insert(\"{key}\".to_string(), if raw[{off}] == {true_value} {{ 1.0 }} else {{ 0.0 }});"
+                );
+            }
+            _ => {}
+        }
+    }
+    let _ = writeln!(out, "        Ok(out)\n    }}\n");
 }
 
 const RUST_CHECKSUM_HELPERS: &str = r#"#[allow(dead_code)]

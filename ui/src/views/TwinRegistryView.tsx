@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Translations } from "../i18n/translations";
-import type { HwSpec, RegistryEntry, TwinMetrics } from "../types";
+import type { HwSpec, RegistryEntry, TwinMetrics, TwinProtocol } from "../types";
 import { api } from "../lib/api";
 import { LtrToken } from "../components/LtrToken";
 
@@ -18,6 +18,8 @@ export function TwinRegistryView({
   onLoadRegistrySpec,
 }: TwinRegistryViewProps) {
   const [running, setRunning] = useState(false);
+  const [protocol, setProtocol] = useState<TwinProtocol>("udp");
+  const [runningProtocol, setRunningProtocol] = useState<TwinProtocol>("udp");
   const [bindAddr, setBindAddr] = useState<string>("");
   const [metrics, setMetrics] = useState<TwinMetrics | null>(null);
   const [twinState, setTwinState] = useState<Record<string, unknown>>({});
@@ -40,6 +42,10 @@ export function TwinRegistryView({
       .then((st) => {
         if (st.running) {
           setRunning(true);
+          if (st.protocol) {
+            setProtocol(st.protocol);
+            setRunningProtocol(st.protocol);
+          }
           setBindAddr(st.bind_addr ?? "");
           setMetrics(st.metrics ?? null);
           setTwinState(st.state ?? {});
@@ -67,8 +73,9 @@ export function TwinRegistryView({
     if (!specYaml) return;
     setError(null);
     try {
-      const res = await api.startTwin(specYaml, chaos);
+      const res = await api.startTwin(specYaml, chaos, protocol);
       setRunning(res.running);
+      setRunningProtocol(res.protocol ?? protocol);
       setBindAddr(res.bind_addr);
       setMetrics(res.metrics);
       setTwinState(res.state);
@@ -146,6 +153,27 @@ export function TwinRegistryView({
           <div className="control-group">
             <div className="field-control">
               <div className="field-control-head">
+                <span>{t.twinProtocolLabel}</span>
+                <LtrToken mono>{protocol.toUpperCase()}</LtrToken>
+              </div>
+              <div className="segmented" role="group" aria-label={t.twinProtocolLabel}>
+                {(["udp", "tcp", "usbip"] as TwinProtocol[]).map((proto) => (
+                  <button
+                    key={proto}
+                    type="button"
+                    className="tab-btn"
+                    disabled={running}
+                    aria-pressed={protocol === proto}
+                    onClick={() => setProtocol(proto)}
+                  >
+                    <LtrToken mono>{proto === "usbip" ? "USB/IP v1.1.1" : proto.toUpperCase()}</LtrToken>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-control">
+              <div className="field-control-head">
                 <label htmlFor="chaos-latency">{t.latencyLabel}</label>
                 <LtrToken mono>{chaos.latency_ms} ms</LtrToken>
               </div>
@@ -218,8 +246,14 @@ export function TwinRegistryView({
               <div className="field-control">
                 <span className="metric-label">{t.bindAddrLabel}</span>
                 <strong>
-                  <LtrToken mono>udp://{bindAddr}</LtrToken>
+                  <LtrToken mono>{runningProtocol}://{bindAddr}</LtrToken>
                 </strong>
+                {runningProtocol === "usbip" && (
+                  <p className="section-note" style={{ marginTop: "0.35rem" }}>
+                    {t.twinUsbipHint}{" "}
+                    <LtrToken mono>usbip attach -r 127.0.0.1 -b 1-1</LtrToken>
+                  </p>
+                )}
                 <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
                   <input
                     type="text"

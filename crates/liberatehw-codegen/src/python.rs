@@ -117,6 +117,7 @@ fn emit_python_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
         let pname = param_scope.alloc_snake(&field.name);
         field_pnames.push(pname.clone());
         match &field.kind {
+            FieldKind::LengthField { .. } => {}
             FieldKind::SequenceCounter { .. } => {
                 params.push(format!("{pname}: Optional[int] = None"));
             }
@@ -267,6 +268,22 @@ fn emit_python_field_write(out: &mut String, field: &FieldSpec, pname: &str) {
             let _ = writeln!(
                 out,
                 "        __lhw_buf[{off}:{}] = __lhw_seq.to_bytes({bytes}, \"{order}\", signed=False)",
+                off + *bytes
+            );
+        }
+        FieldKind::LengthField {
+            bytes,
+            endian,
+            overhead_offset,
+        } => {
+            let order = if *endian == Endianness::Big {
+                "big"
+            } else {
+                "little"
+            };
+            let _ = writeln!(
+                out,
+                "        __lhw_buf[{off}:{}] = max(0, len(__lhw_buf) + ({overhead_offset})).to_bytes({bytes}, \"{order}\", signed=False)",
                 off + *bytes
             );
         }

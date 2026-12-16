@@ -15,6 +15,7 @@ use crate::cluster::{cluster_tx_packets, slugify};
 use crate::correlate::infer_cluster_fields;
 use crate::counter::detect_sequence_counters;
 use crate::handshake::{extract_handshake, format_hex_spaced};
+use crate::length_field::{DetectedLengthField, detect_length_field};
 use crate::telemetry::infer_telemetry_specs;
 
 #[derive(Debug, Error)]
@@ -32,6 +33,7 @@ pub enum InferError {
 #[serde(rename_all = "snake_case")]
 pub enum ByteRole {
     Constant,
+    LengthField,
     Variable,
     SequenceCounter,
     Checksum,
@@ -105,8 +107,9 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
     // Step 2: Extract Init Handshake steps.
     let handshake = extract_handshake(session);
 
-    // Step 3: Solve protocol-wide checksum candidates per endpoint (helps small clusters like 2-state Power!).
+    // Step 3: Solve protocol-wide checksum and length-prefix candidates per endpoint.
     let mut endpoint_checksums: BTreeMap<String, Vec<ChecksumCandidate>> = BTreeMap::new();
+    let mut endpoint_len_fields: BTreeMap<String, DetectedLengthField> = BTreeMap::new();
     let mut tx_by_ep: BTreeMap<String, Vec<&[u8]>> = BTreeMap::new();
     for pkt in &tx_packets {
         if !matches!(
@@ -121,6 +124,9 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
         }
     }
     for (ep, payloads) in tx_by_ep {
+        if let Some(lf) = detect_length_field(&payloads) {
+            endpoint_len_fields.insert(ep.clone(), lf);
+        }
         endpoint_checksums.insert(ep, solve_checksum(&payloads));
     }
 
@@ -165,6 +171,15 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
             }
         }
 
+        // Detect protocol-wide length-prefix byte if applicable to this cluster.
+        let length_field = endpoint_len_fields
+            .get(&cluster.endpoint)
+            .copied()
+            .filter(|lf| lf.offset < cluster.frame_len && !excluded.contains(&lf.offset));
+        if let Some(lf) = length_field {
+            excluded.insert(lf.offset);
+        }
+
         // Detect wrapping sequence counter columns.
         let counter_cols: HashSet<usize> =
             detect_sequence_counters(&cluster.packets, cluster.frame_len, &excluded)
@@ -178,7 +193,7 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
         let mut constant_mask = vec![false; cluster.frame_len];
         let mut variable_cols = Vec::new();
         for col in 0..cluster.frame_len {
-            if trailer_cols.contains(&col) {
+            if trailer_cols.contains(&col) || length_field.is_some_and(|lf| lf.offset == col) {
                 constant_mask[col] = true;
                 continue;
             }
@@ -200,6 +215,35 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
             &variable_cols,
             &excluded,
         );
+
+        if let Some(lf) = length_field {
+            inferred_fields.push(crate::correlate::InferredField {
+                spec: FieldSpec {
+                    name: format!("len_{}", lf.offset),
+                    label: "Frame Length".to_string(),
+                    offset: lf.offset,
+                    kind: FieldKind::LengthField {
+                        bytes: 1,
+                        endian: Endianness::Big,
+                        overhead_offset: lf.overhead_offset,
+                    },
+                    raw_min: None,
+                    raw_max: None,
+                    ui_min: None,
+                    ui_max: None,
+                    unit: Some("B".to_string()),
+                    scale: None,
+                    value_offset: None,
+                    default_value: None,
+                },
+                confidence: Confidence::High,
+                r_squared: Some(1.0),
+                rationale: format!(
+                    "Variable-length frame prefix at byte[{}] (len {:+})",
+                    lf.offset, lf.overhead_offset
+                ),
+            });
+        }
 
         // Append SequenceCounter fields explicitly so FrameCodec reproduces them.
         for &seq_col in &counter_cols {
@@ -291,6 +335,12 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
                 (
                     ByteRole::Trailer,
                     Some("trailer".to_string()),
+                    Confidence::High,
+                )
+            } else if length_field.is_some_and(|lf| lf.offset == col) {
+                (
+                    ByteRole::LengthField,
+                    Some(format!("len_{col}")),
                     Confidence::High,
                 )
             } else if counter_cols.contains(&col) {

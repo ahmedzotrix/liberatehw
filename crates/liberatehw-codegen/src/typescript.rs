@@ -2,7 +2,9 @@ use std::fmt::Write as _;
 
 use liberatehw_checksum::{ChecksumAlgorithm, Endianness};
 use liberatehw_spec::validate::decode_clean_hex;
-use liberatehw_spec::{CommandSpec, FieldKind, FieldSpec, FrameChecksumSpec, HwSpec};
+use liberatehw_spec::{
+    CommandSpec, FieldKind, FieldSpec, FrameChecksumSpec, HwSpec, TelemetrySpec,
+};
 
 use crate::GeneratedFile;
 use crate::sanitize::{
@@ -61,7 +63,13 @@ pub fn generate_typescript(spec: &HwSpec) -> Vec<GeneratedFile> {
         emit_ts_command(&mut out, cmd, &method_name);
     }
 
+    for tel in &spec.telemetry {
+        let method_name = method_scope.alloc_camel(&format!("decode_{}", tel.id));
+        emit_ts_telemetry(&mut out, tel, &method_name);
+    }
+
     let _ = writeln!(out, "}}\n");
+    out.push_str(&build_ts_webble_helper(&class_name, spec));
 
     vec![GeneratedFile {
         path: format!("typescript/{file_stem}_driver.ts"),
@@ -78,12 +86,16 @@ fn emit_ts_command(out: &mut String, cmd: &CommandSpec, method_name: &str) {
     for field in &cmd.fields {
         let pname = field_scope.alloc_camel(&field.name);
         pnames.push(pname.clone());
+        if matches!(field.kind, FieldKind::LengthField { .. }) {
+            continue;
+        }
         let ty = match &field.kind {
             FieldKind::UInt { .. } | FieldKind::Int { .. } => "number",
             FieldKind::SequenceCounter { .. } => "number | undefined",
             FieldKind::Bool { .. } | FieldKind::BitFlag { .. } => "boolean",
             FieldKind::Enum { .. } => "string",
             FieldKind::ColorRgb => "RgbColor",
+            FieldKind::LengthField { .. } => continue,
         };
         let opt = matches!(field.kind, FieldKind::SequenceCounter { .. });
         param_fields.push(format!("{pname}{}: {ty}", if opt { "?" } else { "" }));
@@ -211,7 +223,184 @@ fn emit_ts_field(out: &mut String, field: &FieldSpec, pname: &str) {
                 }
             }
         }
+        FieldKind::LengthField {
+            bytes,
+            endian,
+            overhead_offset,
+        } => {
+            let le = *endian == Endianness::Little;
+            if *bytes == 2 {
+                let _ = writeln!(
+                    out,
+                    "    view.setUint16({off}, Math.max(0, buf.length + ({overhead_offset})), {le});"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "    buf[{off}] = Math.max(0, buf.length + ({overhead_offset})) & 0xFF;"
+                );
+            }
+        }
     }
+}
+
+fn emit_ts_telemetry(out: &mut String, tel: &TelemetrySpec, method_name: &str) {
+    let _ = writeln!(
+        out,
+        "  {method_name}(raw: Uint8Array): Record<string, number | boolean | string> {{"
+    );
+    let _ = writeln!(
+        out,
+        "    if (raw.length < {}) {{ throw new Error(\"Telemetry frame too short\"); }}",
+        tel.min_len
+    );
+    if let Some(prefix) = decode_clean_hex(&tel.match_prefix_hex)
+        && !prefix.is_empty()
+    {
+        let checks: Vec<String> = prefix
+            .iter()
+            .enumerate()
+            .map(|(i, b)| format!("raw[{i}] !== 0x{b:02X}"))
+            .collect();
+        let _ = writeln!(
+            out,
+            "    if ({}) {{ throw new Error(\"Telemetry prefix mismatch\"); }}",
+            checks.join(" || ")
+        );
+    }
+    if let Some(chk) = &tel.checksum {
+        let start = chk.placement.range_start;
+        let suffix = chk.placement.field_len + chk.placement.trailer_bytes;
+        let flen = chk.placement.field_len;
+        let le = chk.placement.endian == Endianness::Little;
+        let call = match &chk.algorithm {
+            ChecksumAlgorithm::Xor8 => "xor8(slice)".to_string(),
+            ChecksumAlgorithm::Sum8 => "sum8(slice)".to_string(),
+            ChecksumAlgorithm::Sum8TwosComp => "sum8Twos(slice)".to_string(),
+            ChecksumAlgorithm::Sum16 => format!("sum16(slice, {le})"),
+            ChecksumAlgorithm::Fletcher16 => format!("fletcher16(slice, {le})"),
+            ChecksumAlgorithm::Crc8(p) => format!(
+                "crc8(slice, 0x{:02X}, 0x{:02X}, {}, {}, 0x{:02X})",
+                p.poly, p.init, p.ref_in, p.ref_out, p.xor_out
+            ),
+            ChecksumAlgorithm::Crc16(p) => format!(
+                "crc16(slice, 0x{:04X}, 0x{:04X}, {}, {}, 0x{:04X}, {le})",
+                p.poly, p.init, p.ref_in, p.ref_out, p.xor_out
+            ),
+            ChecksumAlgorithm::Crc32(p) => format!(
+                "crc32(slice, 0x{:08X}, 0x{:08X}, {}, {}, 0x{:08X}, {le})",
+                p.poly, p.init, p.ref_in, p.ref_out, p.xor_out
+            ),
+        };
+        let _ = writeln!(out, "    const chkPos = raw.length - {suffix};");
+        let _ = writeln!(out, "    const slice = raw.subarray({start}, chkPos);");
+        let _ = writeln!(out, "    const expected = {call};");
+        let _ = writeln!(out, "    for (let i = 0; i < {flen}; i++) {{");
+        let _ = writeln!(
+            out,
+            "      if (raw[chkPos + i] !== expected[i]) {{ throw new Error(\"Telemetry checksum mismatch\"); }}"
+        );
+        let _ = writeln!(out, "    }}");
+    }
+
+    let _ = writeln!(
+        out,
+        "    const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);"
+    );
+    let _ = writeln!(
+        out,
+        "    const result: Record<string, number | boolean | string> = {{}};"
+    );
+
+    for field in &tel.fields {
+        let key = escape_string_literal(&field.name);
+        let off = field.offset;
+        match &field.kind {
+            FieldKind::UInt { bytes, endian } => {
+                let le = *endian == Endianness::Little;
+                let scale = field.scale.unwrap_or(1.0);
+                let offset = field.value_offset.unwrap_or(0.0);
+                let read = match *bytes {
+                    1 => format!("raw[{off}]"),
+                    2 => format!("view.getUint16({off}, {le})"),
+                    _ => format!("view.getUint32({off}, {le})"),
+                };
+                let _ = writeln!(
+                    out,
+                    "    result[\"{key}\"] = {read} * {scale} + ({offset});"
+                );
+            }
+            FieldKind::Int { bytes, endian } => {
+                let le = *endian == Endianness::Little;
+                let scale = field.scale.unwrap_or(1.0);
+                let offset = field.value_offset.unwrap_or(0.0);
+                let read = match *bytes {
+                    1 => format!("view.getInt8({off})"),
+                    2 => format!("view.getInt16({off}, {le})"),
+                    _ => format!("view.getInt32({off}, {le})"),
+                };
+                let _ = writeln!(
+                    out,
+                    "    result[\"{key}\"] = {read} * {scale} + ({offset});"
+                );
+            }
+            FieldKind::BitFlag { bit } => {
+                let mask = 1u8 << *bit;
+                let _ = writeln!(
+                    out,
+                    "    result[\"{key}\"] = (raw[{off}] & 0x{mask:02X}) !== 0;"
+                );
+            }
+            FieldKind::Bool { true_value, .. } => {
+                let _ = writeln!(out, "    result[\"{key}\"] = raw[{off}] === {true_value};");
+            }
+            _ => {}
+        }
+    }
+
+    let _ = writeln!(out, "    return result;\n  }}\n");
+}
+
+fn build_ts_webble_helper(class_name: &str, spec: &HwSpec) -> String {
+    let service = spec
+        .device
+        .fingerprint
+        .ble_service_uuids
+        .first()
+        .map(|u| escape_string_literal(u))
+        .unwrap_or_else(|| "0000ffe0-0000-1000-8000-00805f9b34fb".to_string());
+    let tx_ep = spec
+        .commands
+        .first()
+        .map(|c| escape_string_literal(&c.endpoint))
+        .unwrap_or_else(|| "0000ffe1-0000-1000-8000-00805f9b34fb".to_string());
+    format!(
+        r#"export interface BleCharacteristicLike {{
+  writeValue(value: BufferSource): Promise<void>;
+}}
+
+export class {class_name}WebBle {{
+  static readonly DEFAULT_SERVICE_UUID = "{service}";
+  static readonly DEFAULT_TX_UUID = "{tx_ep}";
+  readonly driver = new {class_name}();
+  private txChar: BleCharacteristicLike;
+
+  constructor(txChar: BleCharacteristicLike) {{
+    this.txChar = txChar;
+  }}
+
+  async sendHandshake(): Promise<void> {{
+    for (const hexFrame of {class_name}.HANDSHAKE_HEX) {{
+      await this.txChar.writeValue(fromHex(hexFrame));
+    }}
+  }}
+
+  async sendRaw(frame: Uint8Array): Promise<void> {{
+    await this.txChar.writeValue(frame);
+  }}
+}}
+"#
+    )
 }
 
 fn emit_ts_scale(out: &mut String, field: &FieldSpec, pname: &str) {

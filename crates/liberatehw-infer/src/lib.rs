@@ -8,6 +8,7 @@ pub mod cluster;
 pub mod correlate;
 pub mod counter;
 pub mod handshake;
+pub mod length_field;
 pub mod pipeline;
 pub mod telemetry;
 

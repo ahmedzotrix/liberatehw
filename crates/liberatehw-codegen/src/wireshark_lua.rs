@@ -41,11 +41,14 @@ pub fn generate_wireshark_lua(spec: &HwSpec) -> Vec<GeneratedFile> {
                 | FieldKind::Bool { .. }
                 | FieldKind::BitFlag { .. }
                 | FieldKind::Enum { .. }
-                | FieldKind::SequenceCounter { bytes: 1, .. } => "ProtoField.uint8",
-                FieldKind::UInt { bytes: 2, .. } | FieldKind::SequenceCounter { bytes: 2, .. } => {
-                    "ProtoField.uint16"
-                }
-                FieldKind::UInt { .. } | FieldKind::SequenceCounter { .. } => "ProtoField.uint32",
+                | FieldKind::SequenceCounter { bytes: 1, .. }
+                | FieldKind::LengthField { bytes: 1, .. } => "ProtoField.uint8",
+                FieldKind::UInt { bytes: 2, .. }
+                | FieldKind::SequenceCounter { bytes: 2, .. }
+                | FieldKind::LengthField { bytes: 2, .. } => "ProtoField.uint16",
+                FieldKind::UInt { .. }
+                | FieldKind::SequenceCounter { .. }
+                | FieldKind::LengthField { .. } => "ProtoField.uint32",
                 FieldKind::Int { bytes: 1, .. } => "ProtoField.int8",
                 FieldKind::Int { bytes: 2, .. } => "ProtoField.int16",
                 FieldKind::Int { .. } => "ProtoField.int32",

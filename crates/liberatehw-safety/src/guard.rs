@@ -220,7 +220,10 @@ impl SafetyGuard {
 
         // 3. Strict bounds & type validation on effective values (including default_value).
         for field in &cmd.fields {
-            if matches!(field.kind, FieldKind::SequenceCounter { .. }) {
+            if matches!(
+                field.kind,
+                FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. }
+            ) {
                 continue;
             }
             let Some(val) = values.get(&field.name).or(field.default_value.as_ref()) else {
@@ -388,7 +391,7 @@ fn validate_field_value_bounds(
                 });
             }
         }
-        FieldKind::SequenceCounter { .. } => {}
+        FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. } => {}
     }
     Ok(())
 }

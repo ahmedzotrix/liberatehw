@@ -188,6 +188,35 @@ export function CaptureView({
       <section className="panel">
         <div className="panel-header">
           <h2 className="section-heading">{t.hostDevicesHeading}</h2>
+          {hostDevices?.capabilities && (
+            <div className="tag-row" aria-label={t.hostCapabilitiesLabel}>
+              <span className="spec-chip">
+                <LtrToken mono>{hostDevices.capabilities.os.toUpperCase()}</LtrToken>
+              </span>
+              <span
+                className={`status-tag ${hostDevices.capabilities.adb_available ? "verified" : ""}`}
+              >
+                <LtrToken mono>ADB</LtrToken>{" "}
+                {hostDevices.capabilities.adb_available ? t.capAvailable : t.capUnavailable}
+              </span>
+              {hostDevices.capabilities.os === "windows" && (
+                <span
+                  className={`status-tag ${hostDevices.capabilities.usbpcap_available ? "verified" : ""}`}
+                >
+                  <LtrToken mono>USBPcap</LtrToken>{" "}
+                  {hostDevices.capabilities.usbpcap_available ? t.capAvailable : t.capUnavailable}
+                </span>
+              )}
+              {hostDevices.capabilities.os === "linux" && (
+                <span
+                  className={`status-tag ${hostDevices.capabilities.usbmon_available ? "verified" : ""}`}
+                >
+                  <LtrToken mono>usbmon</LtrToken>{" "}
+                  {hostDevices.capabilities.usbmon_available ? t.capAvailable : t.capUnavailable}
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <div className="split-grid">
           <div>

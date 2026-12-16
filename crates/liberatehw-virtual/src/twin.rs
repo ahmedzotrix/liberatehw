@@ -7,7 +7,8 @@ use liberatehw_capture::{CaptureSession, CapturedPacket, Direction};
 use liberatehw_spec::validate::decode_clean_hex;
 use liberatehw_spec::{FieldValue, HwSpec, TransportKind, decode_command, encode_telemetry};
 use serde::{Deserialize, Serialize};
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::{Mutex, oneshot};
 
 use crate::VirtualDevice;
@@ -192,7 +193,8 @@ impl VirtualDevice for SpecTwinRuntime {
                 } else {
                     let fallback = match &field.kind {
                         liberatehw_spec::FieldKind::UInt { .. }
-                        | liberatehw_spec::FieldKind::SequenceCounter { .. } => FieldValue::UInt(0),
+                        | liberatehw_spec::FieldKind::SequenceCounter { .. }
+                        | liberatehw_spec::FieldKind::LengthField { .. } => FieldValue::UInt(0),
                         liberatehw_spec::FieldKind::Int { .. } => FieldValue::Int(0),
                         liberatehw_spec::FieldKind::Bool { .. }
                         | liberatehw_spec::FieldKind::BitFlag { .. } => FieldValue::Bool(false),
@@ -247,6 +249,21 @@ pub struct TwinServerHandle {
 }
 
 impl TwinServerHandle {
+    #[must_use]
+    pub fn from_parts(
+        local_addr: SocketAddr,
+        runtime: Arc<Mutex<SpecTwinRuntime>>,
+        shutdown_tx: oneshot::Sender<()>,
+        task: tokio::task::JoinHandle<()>,
+    ) -> Self {
+        Self {
+            local_addr,
+            runtime,
+            shutdown_tx: Some(shutdown_tx),
+            task: Some(task),
+        }
+    }
+
     pub fn stop(mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
@@ -303,6 +320,61 @@ pub async fn spawn_udp_twin(
                     if let Some(bytes) = reply {
                         let _ = socket.send_to(&bytes, peer).await;
                     }
+                }
+            }
+        }
+    });
+
+    Ok(TwinServerHandle {
+        local_addr,
+        runtime,
+        shutdown_tx: Some(shutdown_tx),
+        task: Some(task),
+    })
+}
+
+/// Spawns a live TCP Virtual Hardware Twin server (for TCP IoT & Serial-over-TCP bridges).
+pub async fn spawn_tcp_twin(
+    bind_addr: SocketAddr,
+    spec: HwSpec,
+    mut chaos: ChaosProfile,
+) -> Result<TwinServerHandle, std::io::Error> {
+    chaos.latency_ms = chaos.latency_ms.min(MAX_CHAOS_LATENCY_MS);
+    let listener = TcpListener::bind(bind_addr).await?;
+    let local_addr = listener.local_addr()?;
+    let runtime = Arc::new(Mutex::new(SpecTwinRuntime::from_spec(spec, chaos)));
+    let rt_clone = Arc::clone(&runtime);
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+
+    let task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut shutdown_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _peer)) = accepted else { break; };
+                    let rt = Arc::clone(&rt_clone);
+                    tokio::spawn(async move {
+                        let mut buf = vec![0u8; 2048];
+                        while let Ok(n) = stream.read(&mut buf).await {
+                            if n == 0 {
+                                break;
+                            }
+                            let (latency_ms, reply) = {
+                                let mut guard = rt.lock().await;
+                                let lat = guard.current_latency_ms();
+                                let rep = guard.handle_tx(&format!("tcp:{}", local_addr.port()), &buf[..n]);
+                                (lat, rep)
+                            };
+                            if latency_ms > 0 {
+                                tokio::time::sleep(Duration::from_millis(latency_ms)).await;
+                            }
+                            if let Some(bytes) = reply
+                                && stream.write_all(&bytes).await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                    });
                 }
             }
         }

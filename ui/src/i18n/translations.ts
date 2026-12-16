@@ -37,6 +37,9 @@ export interface Translations {
   colProduct: string;
   usbPeripheralFallback: string;
   noneDetected: string;
+  hostCapabilitiesLabel: string;
+  capAvailable: string;
+  capUnavailable: string;
   // Protocol Lab
   labTitle: string;
   labSubtitle: string;
@@ -52,6 +55,7 @@ export interface Translations {
   checksumNone: string;
   roleConstant: string;
   roleConstantShort: string;
+  roleLengthField: string;
   roleVariable: string;
   roleCounter: string;
   roleChecksum: string;
@@ -83,6 +87,14 @@ export interface Translations {
   telemetryHeading: string;
   txLabel: string;
   rxLabel: string;
+  wsBusHeading: string;
+  wsConnected: string;
+  wsDisconnected: string;
+  wsClear: string;
+  wsEmpty: string;
+  colKind: string;
+  colPayload: string;
+  colNote: string;
   // Codegen
   codegenTitle: string;
   codegenSubtitle: string;
@@ -105,6 +117,8 @@ export interface Translations {
   corruptRateLabel: string;
   seedLabel: string;
   bindAddrLabel: string;
+  twinProtocolLabel: string;
+  twinUsbipHint: string;
   registryHeading: string;
   registrySearchPlaceholder: string;
   colId: string;
@@ -135,7 +149,7 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
       "التقط حزم جهاز محاكى فوراً، أو استورد ملفات \u2066USBPcap\u2069 و \u2066Android btsnoop\u2069، أو اربط جهازاً حقيقياً عبر \u2066WebUSB\u2069 و \u2066WebBluetooth\u2069.",
     simulatorsHeading: "أجهزة محاكاة مغلقة مدمجة (اختبار فوري)",
     simulatorsNote:
-      "كل جهاز هنا يحمل بروتوكولاً ثنائياً مغلقاً وحقيقياً (\u2066CRC-16\u2069، \u2066XOR-8\u2069، \u2066Sum-8\u2069، \u2066Fletcher-16\u2069) يُعامَل كصندوق أسود بالكامل.",
+      "كل جهاز هنا يحمل بروتوكولاً ثنائياً مغلقاً وحقيقياً (\u2066CRC-16\u2069، \u2066CRC-8\u2069، \u2066XOR-8\u2069، \u2066Sum-8\u2069، \u2066Fletcher-16\u2069، \u2066TLV\u2069) يُعامَل كصندوق أسود بالكامل.",
     simulatorDescriptions: {
       "luminaglow-lamp":
         "مصباح بلوتوث ذكي بمصافحة تهيئة من خطوتين، وأوامر منفصلة للطاقة والسطوع والألوان ودرجة الحرارة اللونية (\u2066u16 BE\u2069) محمي بـ \u2066CRC-16/MODBUS\u2069.",
@@ -145,6 +159,8 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
         "ميزان بلوتوث ذكي يبث قراءات تليميتري فورية عبر \u2066BLE GATT\u2069 (الوزن بدقة \u20660.01 kg\u2069 والبطارية وعلم الاستقرار) محمية بـ \u2066Sum-8\u2069.",
       "breezenet-ac":
         "مكيف شبكة محلية \u2066LAN UDP\u2069 بترميز حرارة مزاح (\u206616..30 °C\u2069) وسرعات مروحة ومفتاح تأرجح محمي بخوارزمية \u2066Fletcher\u201116\u2069.",
+      "novaring-tlv":
+        "خاتم استشعار حيوي عبر \u2066BLE GATT\u2069 بإطارات متغيّرة الطول (\u2066TLV Length-Prefix\u2069) مع أنماط اهتزاز ومعدل عينات (\u2066u16\u00A0LE\u2069) ولون \u2066RGB\u2069 وتليميتري نبض محمي بـ \u2066CRC-8/MAXIM-DOW\u2069.",
     },
     runGuidedCapture: "بدء الالتقاط والاستنتاج",
     capturing: "جارٍ التحليل...",
@@ -164,6 +180,9 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     colProduct: "اسم الجهاز",
     usbPeripheralFallback: "جهاز USB طرفي",
     noneDetected: "لم يُرصد أي جهاز",
+    hostCapabilitiesLabel: "أدوات الالتقاط المتاحة على النظام",
+    capAvailable: "متاح",
+    capUnavailable: "غير مثبّت",
     labTitle: "مختبر تحليل البروتوكول وخريطة البايتات",
     labSubtitle:
       "خريطة حرارية دلالية لكل بايت، كشف معادلات الـ \u2066Checksum\u2069 والإنتروبيا، وتحقق حي محمي بحارس \u2066Zero-Brick\u2069.",
@@ -180,6 +199,7 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     checksumNone: "غير مرصودة",
     roleConstant: "ثابت (\u2066Header/Opcode\u2069)",
     roleConstantShort: "ثابت",
+    roleLengthField: "حقل الطول (\u2066Length\u2069)",
     roleVariable: "حقل متغيّر",
     roleCounter: "عداد تسلسلي",
     roleChecksum: "\u2066Checksum / CRC\u2069",
@@ -212,6 +232,14 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     telemetryHeading: "قراءات التليميتري المفكوكة",
     txLabel: "إرسال \u2066TX\u2069",
     rxLabel: "استجابة \u2066RX\u2069",
+    wsBusHeading: "بث السلك الحي (\u2066WebSocket /ws/stream\u2069)",
+    wsConnected: "بث مباشر متصل",
+    wsDisconnected: "غير متصل",
+    wsClear: "مسح السجل",
+    wsEmpty: "بانتظار حزم الالتقاط أو التحقق أو التوأم الافتراضي...",
+    colKind: "المصدر",
+    colPayload: "البايتات (\u2066Hex\u2069)",
+    colNote: "الملاحظة",
     codegenTitle: "توليد الـ \u2066SDKs\u2069 وجسر \u2066Home Assistant\u2069",
     codegenSubtitle:
       "حوّل مواصفات \u2066.hwspec\u2069 بضغطة زر إلى مكتبات \u2066Python\u2069 و \u2066TypeScript\u2069 و \u2066Rust\u2069 وجسر \u2066Home Assistant MQTT\u2069 ومفكّك \u2066Wireshark Lua\u2069.",
@@ -221,8 +249,8 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     compileAll: "إعادة التوليد",
     twinTitle: "مختبر التوأم الافتراضي (\u2066.hwtwin\u2069) وسجل الأجهزة",
     twinSubtitle:
-      "شغّل توأماً افتراضياً محلياً عبر \u2066UDP\u2069 للاختبار في \u2066CI\u2069 مع حقن أعطال حتمي (\u2066Chaos Injection\u2069)، وتصفّح سجل الأجهزة المفتوح.",
-    twinHeading: "توأم هاردوير افتراضي حي (\u2066UDP Stateful Twin\u2069)",
+      "شغّل توأماً افتراضياً محلياً عبر \u2066UDP\u2069 أو \u2066TCP\u2069 أو \u2066USB/IP v1.1.1\u2069 للاختبار في \u2066CI\u2069 مع حقن أعطال حتمي، وتصفّح سجل الأجهزة المفتوح.",
+    twinHeading: "توأم هاردوير افتراضي حي (\u2066UDP / TCP / USB/IP\u2069)",
     twinNote:
       "يحاكي الحالة الداخلية للجهاز ويفرض الـ \u2066Handshake\u2069 والـ \u2066Checksum\u2069 مع إمكانية حقن التأخير وإسقاط الحزم ببذرة \u2066Seed\u2069 ثابتة.",
     startTwin: "تشغيل التوأم الافتراضي",
@@ -235,6 +263,8 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     corruptRateLabel: "نسبة تشويه \u2066Checksum\u2069",
     seedLabel: "بذرة العشوائية (\u2066Seed\u2069)",
     bindAddrLabel: "عنوان الاستماع",
+    twinProtocolLabel: "بروتوكول النقل للتوأم",
+    twinUsbipHint: "اربطه كجهاز USB افتراضي عبر الأمر:",
     registryHeading: "سجل الأجهزة المفتوح (\u2066Open .hwspec Registry\u2069)",
     registrySearchPlaceholder: "ابحث بالاسم أو الشركة أو البروتوكول...",
     colId: "المعرّف",
@@ -263,7 +293,7 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
       "Run black-box inference on built-in proprietary simulators, import USBPcap / Android btsnoop captures, or connect directly via WebUSB / WebBluetooth.",
     simulatorsHeading: "Built-In Proprietary Simulators (Instant Demo)",
     simulatorsNote:
-      "Each simulator enforces a distinct closed binary protocol (CRC-16/MODBUS, XOR-8, Sum-8, Fletcher-16) treated as a 100% black box.",
+      "Each simulator enforces a distinct closed binary protocol (CRC-16/MODBUS, CRC-8/MAXIM-DOW, XOR-8, Sum-8, Fletcher-16, TLV length-prefix) treated as a 100% black box.",
     simulatorDescriptions: {},
     runGuidedCapture: "Capture & Infer",
     capturing: "Analyzing...",
@@ -283,6 +313,9 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     colProduct: "Product",
     usbPeripheralFallback: "USB Peripheral",
     noneDetected: "None detected",
+    hostCapabilitiesLabel: "Host Capture Capabilities",
+    capAvailable: "Ready",
+    capUnavailable: "Not installed",
     labTitle: "Protocol Lab & Byte-Diff Analyzer",
     labSubtitle:
       "Semantic per-byte heatmap, deterministic checksum and entropy diagnostics, and Zero-Brick active verification.",
@@ -299,6 +332,7 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     checksumNone: "None detected",
     roleConstant: "Constant (Header/Opcode)",
     roleConstantShort: "const",
+    roleLengthField: "Length Prefix",
     roleVariable: "Mutable Field",
     roleCounter: "Sequence Counter",
     roleChecksum: "Checksum / CRC",
@@ -331,6 +365,14 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     telemetryHeading: "Decoded Telemetry Readings",
     txLabel: "TX Frame",
     rxLabel: "RX Reply",
+    wsBusHeading: "Live Wire Bus Feed (WebSocket /ws/stream)",
+    wsConnected: "Stream Live",
+    wsDisconnected: "Offline",
+    wsClear: "Clear",
+    wsEmpty: "Waiting for capture, verification, or twin frames...",
+    colKind: "Source",
+    colPayload: "Payload (Hex)",
+    colNote: "Note",
     codegenTitle: "Multi-Target SDK & Integration Compiler",
     codegenSubtitle:
       "Compile .hwspec into zero-dependency Python, TypeScript/WebBLE, Rust drivers, Home Assistant MQTT Auto-Discovery, and Wireshark Lua dissectors.",
@@ -340,8 +382,8 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     compileAll: "Recompile",
     twinTitle: "Virtual Hardware Twin (.hwtwin) & Registry",
     twinSubtitle:
-      "Run a stateful localhost UDP virtual twin for CI testing with seeded Chaos Injection, and browse the open .hwspec registry.",
-    twinHeading: "Live Stateful UDP Virtual Twin",
+      "Run a stateful localhost UDP, TCP, or USB/IP v1.1.1 virtual twin for CI testing with seeded Chaos Injection, and browse the open .hwspec registry.",
+    twinHeading: "Live Stateful Virtual Twin (UDP / TCP / USB/IP)",
     twinNote:
       "Enforces handshake & checksums, tracks device registers, and injects deterministic latency, packet drops, or checksum faults.",
     startTwin: "Start Virtual Twin",
@@ -354,6 +396,8 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     corruptRateLabel: "Checksum Corrupt Rate",
     seedLabel: "Deterministic Seed",
     bindAddrLabel: "Listening Socket",
+    twinProtocolLabel: "Twin Transport Protocol",
+    twinUsbipHint: "Attach as a virtual USB device with:",
     registryHeading: "Open Community .hwspec Registry",
     registrySearchPlaceholder: "Search by device name, vendor, or protocol...",
     colId: "ID",

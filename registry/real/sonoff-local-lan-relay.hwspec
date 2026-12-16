@@ -1,0 +1,113 @@
+schema_version: "1.0"
+device:
+  id: sonoff-local-lan-relay
+  name: Local LAN Smart Power Relay & Meter
+  vendor: Generic DIY LAN Switch
+  model: LAN-RELAY-16A
+  category: generic
+  description: Local UDP binary smart relay and energy-monitoring plug with XOR-8 framing, countdown timer, and live voltage/current telemetry
+  transport: lan_udp
+  fingerprint:
+    default_port: 8081
+handshake: []
+commands:
+  - id: set_relay
+    name: Set Relay State
+    endpoint: "udp:8081"
+    frame_len: 6
+    template_hex: "AA 55 01 01 00 FF"
+    constant_mask: [true, true, true, false, true, false]
+    fields:
+      - name: relay_on
+        label: Relay Output
+        offset: 3
+        kind:
+          type: bool
+          true_value: 1
+          false_value: 0
+        default_value:
+          kind: bool
+          value: true
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+    expected_ack_prefix_hex: "AA 55 81"
+  - id: set_countdown
+    name: Set Auto-Off Countdown
+    endpoint: "udp:8081"
+    frame_len: 6
+    template_hex: "AA 55 02 00 1E E3"
+    constant_mask: [true, true, true, false, false, false]
+    fields:
+      - name: countdown_min
+        label: Auto-Off Timer
+        offset: 3
+        kind:
+          type: u_int
+          bytes: 2
+          endian: big
+        raw_min: 0
+        raw_max: 720
+        ui_min: 0.0
+        ui_max: 720.0
+        unit: "min"
+        default_value:
+          kind: float
+          value: 30.0
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+    expected_ack_prefix_hex: "AA 55 82"
+telemetry:
+  - id: power_meter
+    name: Power Meter Frame
+    endpoint: "udp:8081"
+    min_len: 8
+    match_prefix_hex: "AA 55 90"
+    fields:
+      - name: relay_on
+        label: Relay Active
+        offset: 3
+        kind:
+          type: bit_flag
+          bit: 0
+      - name: voltage_v
+        label: Line Voltage
+        offset: 4
+        kind:
+          type: u_int
+          bytes: 2
+          endian: big
+        scale: 0.1
+        unit: "V"
+      - name: current_a
+        label: Load Current
+        offset: 6
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        scale: 0.1
+        unit: "A"
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

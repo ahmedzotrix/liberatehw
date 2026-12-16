@@ -5,6 +5,7 @@ import type {
   InferenceReport,
   RegistryEntry,
   TwinMetrics,
+  TwinProtocol,
   VerificationReport,
   VirtualDeviceInfo,
 } from "../types";
@@ -110,6 +111,7 @@ export const api = {
   getTwinStatus: () =>
     jsonRequest<{
       running: boolean;
+      protocol?: TwinProtocol;
       device_id?: string;
       bind_addr?: string;
       metrics?: TwinMetrics;
@@ -118,17 +120,19 @@ export const api = {
 
   startTwin: (
     spec_yaml: string,
-    chaos: { seed: number; latency_ms: number; drop_rate: number; corrupt_checksum_rate: number }
+    chaos: { seed: number; latency_ms: number; drop_rate: number; corrupt_checksum_rate: number },
+    protocol: TwinProtocol = "udp"
   ) =>
     jsonRequest<{
       running: boolean;
+      protocol: TwinProtocol;
       device_id: string;
       bind_addr: string;
       metrics: TwinMetrics;
       state: Record<string, unknown>;
     }>("/api/twin/start", {
       method: "POST",
-      body: JSON.stringify({ spec_yaml, chaos }),
+      body: JSON.stringify({ spec_yaml, protocol, chaos }),
     }),
 
   probeTwin: (tx_hex: string) =>

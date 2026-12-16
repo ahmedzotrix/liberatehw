@@ -97,7 +97,7 @@ fn baseline_defaults(cmd: &CommandSpec) -> BTreeMap<String, FieldValue> {
                 g: 128,
                 b: 192,
             },
-            FieldKind::SequenceCounter { .. } => continue,
+            FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. } => continue,
         };
         map.insert(field.name.clone(), fallback);
     }
@@ -158,7 +158,7 @@ fn build_interpolated_variants(
                     variants.push((format!("{} -> {} = {key}", cmd.id, field.name), m));
                 }
             }
-            FieldKind::SequenceCounter { .. } => {}
+            FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. } => {}
         }
     }
 

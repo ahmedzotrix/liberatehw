@@ -10,11 +10,12 @@ use liberatehw_registry::Registry;
 use liberatehw_safety::{ActiveVerifier, SafetyPolicy};
 use liberatehw_spec::{HwSpec, TransportKind};
 use liberatehw_transport::{
-    LanUdpAdapter, list_serial_ports, list_usb_devices, pull_android_btsnoop,
+    LanUdpAdapter, SerialAdapter, UsbAdapter, detect_capture_capabilities, list_serial_ports,
+    list_usb_devices, pull_android_btsnoop,
 };
 use liberatehw_virtual::{
     BoxedVirtualAdapter, ChaosProfile, builtin_device_catalog, create_builtin_device,
-    spawn_udp_twin,
+    spawn_tcp_twin, spawn_udp_twin, spawn_usbip_twin,
 };
 
 pub async fn run_demo(device: &str, out_dir: Option<&Path>) -> Result<()> {
@@ -183,6 +184,8 @@ pub async fn run_verify(
     spec_path: &Path,
     virtual_device: Option<&str>,
     udp_addr: Option<SocketAddr>,
+    serial_target: Option<&str>,
+    usb_target: Option<&str>,
 ) -> Result<()> {
     let yaml = std::fs::read_to_string(spec_path)?;
     let spec = HwSpec::from_yaml_validated(&yaml)?;
@@ -197,11 +200,32 @@ pub async fn run_verify(
         verifier.verify(&mut adapter, &spec).await?
     } else if let Some(addr) = udp_addr {
         let mut adapter = LanUdpAdapter::connect(addr, Duration::from_secs(1)).await?;
-        // Real network/hardware transports strictly preserve inter-probe safety delays.
+        let verifier = ActiveVerifier::new(policy);
+        verifier.verify(&mut adapter, &spec).await?
+    } else if let Some(serial_spec) = serial_target {
+        let (port, baud_str) = serial_spec
+            .rsplit_once(':')
+            .context("serial target must be formatted as PORT:BAUD (e.g. COM3:115200)")?;
+        let baud: u32 = baud_str.parse().context("invalid serial baud rate")?;
+        let mut adapter = SerialAdapter::open(port, baud, Duration::from_secs(1))?;
+        let verifier = ActiveVerifier::new(policy);
+        verifier.verify(&mut adapter, &spec).await?
+    } else if let Some(usb_spec) = usb_target {
+        let parts: Vec<&str> = usb_spec.split(':').collect();
+        if parts.len() != 4 {
+            bail!(
+                "USB target must be formatted as VID:PID:IFACE:OUT_EP in hex (e.g. 0FD9:0063:0:02)"
+            );
+        }
+        let vid = u16::from_str_radix(parts[0], 16).context("invalid hex VID")?;
+        let pid = u16::from_str_radix(parts[1], 16).context("invalid hex PID")?;
+        let iface = u8::from_str_radix(parts[2], 16).context("invalid hex interface")?;
+        let out_ep = u8::from_str_radix(parts[3], 16).context("invalid hex OUT endpoint")?;
+        let mut adapter = UsbAdapter::open(vid, pid, iface, out_ep, None, Duration::from_secs(1))?;
         let verifier = ActiveVerifier::new(policy);
         verifier.verify(&mut adapter, &spec).await?
     } else {
-        bail!("provide either --virtual-device <id> or --udp <host:port>");
+        bail!("provide --virtual-device, --udp, --serial, or --usb");
     };
 
     println!("{}", serde_json::to_string_pretty(&report)?);
@@ -238,20 +262,40 @@ pub fn run_compile(spec_path: &Path, target: CodegenTarget, out_dir: &Path) -> R
     Ok(())
 }
 
-pub async fn run_twin(spec_path: &Path, bind: SocketAddr, chaos: ChaosProfile) -> Result<()> {
+pub async fn run_twin(
+    spec_path: &Path,
+    protocol: &str,
+    bind: SocketAddr,
+    chaos: ChaosProfile,
+) -> Result<()> {
     let yaml = std::fs::read_to_string(spec_path)?;
     let spec = HwSpec::from_yaml_validated(&yaml)?;
-    let handle = spawn_udp_twin(bind, spec.clone(), chaos).await?;
+    let handle = match protocol {
+        "tcp" => spawn_tcp_twin(bind, spec.clone(), chaos).await?,
+        "usbip" => spawn_usbip_twin(bind, spec.clone(), chaos).await?,
+        _ => spawn_udp_twin(bind, spec.clone(), chaos).await?,
+    };
     println!(
-        "Virtual Hardware Twin '{}' listening on udp://{} (Ctrl+C to stop)",
+        "Virtual Hardware Twin '{}' listening on {protocol}://{} (Ctrl+C to stop)",
         spec.device.name, handle.local_addr
     );
+    if protocol == "usbip" {
+        println!(
+            "  Linux/Windows USB/IP attach: usbip attach -r {} -b 1-1",
+            handle.local_addr.ip()
+        );
+    }
     tokio::signal::ctrl_c().await?;
     handle.stop();
     Ok(())
 }
 
 pub fn run_devices() -> Result<()> {
+    let caps = detect_capture_capabilities();
+    println!(
+        "Host Capture Capabilities ({}): USBPcap={} | usbmon={} | adb={}\n",
+        caps.os, caps.usbpcap_available, caps.usbmon_available, caps.adb_available
+    );
     println!("Built-in Virtual Simulators:");
     for d in builtin_device_catalog() {
         println!("  - {:<18} [{:?}] {}", d.id, d.transport, d.name);

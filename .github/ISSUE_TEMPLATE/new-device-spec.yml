@@ -1,0 +1,50 @@
+name: Contribute a Device Spec (.hwspec)
+description: Submit a new liberated hardware protocol specification or request help reverse-engineering a device.
+title: "[Device]: "
+labels: ["device-spec", "registry"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping liberate closed hardware! Please share your `.hwspec` file or sanitized capture details below.
+        Read [`docs/guides/capture-guide.md`](../../docs/guides/capture-guide.md) before capturing real packets.
+  - type: input
+    id: device_name
+    attributes:
+      label: Device Name & Model
+      placeholder: e.g. MagicHome Wi-Fi RGBW Controller (ZJ-WFMN-A)
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport Protocol
+      options:
+        - usb_hid
+        - usb_vendor
+        - ble_gatt
+        - serial_uart
+        - lan_udp
+        - lan_tcp
+    validations:
+      required: true
+  - type: input
+    id: identifiers
+    attributes:
+      label: Hardware Identifiers (USB VID:PID, BLE Service UUID, or LAN Port)
+      placeholder: e.g. VID:PID 046D:C08B or BLE 0000fff0-...
+  - type: textarea
+    id: hwspec
+    attributes:
+      label: Inferred or Authored .hwspec YAML
+      description: Paste your validated .hwspec content (run `liberatehw registry validate` first).
+      render: yaml
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Zero-Brick Safety Checklist
+      options:
+        - label: No firmware-update, bootloader, DFU, or flash-erase opcodes are included.
+          required: true
+        - label: Sensitive tokens, MAC addresses, or Wi-Fi credentials were removed from captures.
+          required: true

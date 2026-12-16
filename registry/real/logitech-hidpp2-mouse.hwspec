@@ -1,0 +1,79 @@
+schema_version: "1.0"
+device:
+  id: logitech-hidpp2-mouse
+  name: Logitech HID++ 2.0 Mouse (Short Report)
+  vendor: Logitech
+  model: G502 HERO / HID++ 2.0
+  category: input
+  description: Standard 7-byte HID++ 2.0 short report frames (Report ID 0x10) for sensor DPI and onboard RGB lighting control
+  transport: usb_hid
+  fingerprint:
+    usb_vid: 1133
+    usb_pid: 49291
+handshake: []
+commands:
+  - id: set_dpi
+    name: Set Sensor DPI
+    endpoint: "hid_out:0x10"
+    frame_len: 7
+    template_hex: "10 FF 0A 30 00 06 40"
+    constant_mask: [true, true, true, true, true, false, false]
+    fields:
+      - name: dpi
+        label: Sensor DPI
+        offset: 5
+        kind:
+          type: u_int
+          bytes: 2
+          endian: big
+        raw_min: 200
+        raw_max: 16000
+        ui_min: 200.0
+        ui_max: 16000.0
+        unit: "DPI"
+        default_value:
+          kind: float
+          value: 1600.0
+  - id: set_report_rate
+    name: Set USB Polling Interval
+    endpoint: "hid_out:0x10"
+    frame_len: 7
+    template_hex: "10 FF 0B 20 01 00 00"
+    constant_mask: [true, true, true, true, false, true, true]
+    fields:
+      - name: polling_rate
+        label: Polling Rate
+        offset: 4
+        kind:
+          type: enum
+          variants:
+            rate_1000hz: 1
+            rate_500hz: 2
+            rate_250hz: 4
+            rate_125hz: 8
+        default_value:
+          kind: enum
+          value: rate_1000hz
+  - id: set_logo_color
+    name: Set Logo RGB Color
+    endpoint: "hid_out:0x10"
+    frame_len: 7
+    template_hex: "10 FF 08 30 00 7F FF"
+    constant_mask: [true, true, true, true, false, false, false]
+    fields:
+      - name: logo_color
+        label: Logo RGB
+        offset: 4
+        kind:
+          type: color_rgb
+        default_value:
+          kind: rgb
+          value:
+            r: 0
+            g: 127
+            b: 255
+telemetry: []
+safety:
+  allow_active_probe: false
+  min_probe_interval_ms: 250
+  forbidden_prefixes_hex: ["10 FF 00", "11 FF 00"]

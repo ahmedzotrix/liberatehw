@@ -11,10 +11,13 @@ export type Confidence = "low" | "medium" | "high";
 
 export type ByteRole =
   | "constant"
+  | "length_field"
   | "variable"
   | "sequence_counter"
   | "checksum"
   | "trailer";
+
+export type TwinProtocol = "udp" | "tcp" | "usbip";
 
 export interface VirtualDeviceInfo {
   id: string;
@@ -23,6 +26,13 @@ export interface VirtualDeviceInfo {
   transport: TransportKind;
   description: string;
   protocol_features: string[];
+}
+
+export interface HostCaptureCapabilities {
+  usbpcap_available: boolean;
+  usbmon_available: boolean;
+  adb_available: boolean;
+  os: string;
 }
 
 export interface HostDevicesResponse {
@@ -34,6 +44,7 @@ export interface HostDevicesResponse {
     class_code: number;
   }>;
   serial: string[];
+  capabilities?: HostCaptureCapabilities;
 }
 
 export interface ByteHeatmapCell {
@@ -96,7 +107,8 @@ export type FieldKind =
   | { type: "bit_flag"; bit: number }
   | { type: "enum"; variants: Record<string, number> }
   | { type: "color_rgb" }
-  | { type: "sequence_counter"; bytes: number; endian: "big" | "little" };
+  | { type: "sequence_counter"; bytes: number; endian: "big" | "little" }
+  | { type: "length_field"; bytes: number; endian: "big" | "little"; overhead_offset: number };
 
 export type FieldValue =
   | { kind: "u_int"; value: number }

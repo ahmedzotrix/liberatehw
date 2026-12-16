@@ -209,4 +209,31 @@ fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
     let lua = bundle.files.iter().find(|f| f.language == "lua").unwrap();
     assert!(lua.content.contains("Proto(\"evil_1_1\""));
     assert!(lua.content.contains("buffer(0, 1):uint() == 0xAA"));
+
+    // 6. Verify generated Rust driver compiles cleanly with ZERO warnings via real `rustc`!
+    let rust_file = bundle.files.iter().find(|f| f.language == "rust").unwrap();
+    let tmp_dir = std::env::temp_dir().join("lhw_codegen_rustc_test");
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let rs_path = tmp_dir.join("gen_driver.rs");
+    let out_rlib = tmp_dir.join("libgen_driver.rlib");
+    std::fs::write(&rs_path, &rust_file.content).unwrap();
+
+    let rustc_out = Command::new("rustc")
+        .args([
+            "--edition=2024",
+            "--crate-type=lib",
+            "-D",
+            "warnings",
+            "-o",
+            out_rlib.to_str().unwrap(),
+            rs_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("rustc must be available");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    assert!(
+        rustc_out.status.success(),
+        "generated Rust SDK failed rustc -D warnings:\n{}",
+        String::from_utf8_lossy(&rustc_out.stderr)
+    );
 }

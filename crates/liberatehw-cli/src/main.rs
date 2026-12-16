@@ -50,11 +50,18 @@ enum CaptureFormat {
     Hwcap,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum TwinProtocol {
+    Udp,
+    Tcp,
+    Usbip,
+}
+
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Run a complete end-to-end black-box demo (Capture -> Infer -> Verify -> Compile) on built-in proprietary simulators
     Demo {
-        /// Device ID (`luminaglow-lamp`, `kryptonpad-kbd`, `aurascale-ble`, `breezenet-ac`, or `all`)
+        /// Device ID (`luminaglow-lamp`, `kryptonpad-kbd`, `aurascale-ble`, `breezenet-ac`, `novaring-tlv`, or `all`)
         #[arg(long, default_value = "luminaglow-lamp")]
         device: String,
         /// Optional output directory to write inferred .hwspec and compiled SDKs
@@ -75,7 +82,7 @@ enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Run Zero-Brick active verification against a virtual device or localhost UDP endpoint
+    /// Run Zero-Brick active verification against a virtual device, UDP, Serial, or USB device
     Verify {
         /// Path to the .hwspec YAML file
         spec: PathBuf,
@@ -85,6 +92,12 @@ enum Commands {
         /// UDP target address (e.g. 127.0.0.1:55443)
         #[arg(long)]
         udp: Option<SocketAddr>,
+        /// Serial port target in the form PORT:BAUD (e.g. COM3:115200 or /dev/ttyUSB0:9600)
+        #[arg(long)]
+        serial: Option<String>,
+        /// Physical USB target in the form VID:PID:IFACE:OUT_EP (hex, e.g. 0FD9:0063:0:02)
+        #[arg(long)]
+        usb: Option<String>,
     },
     /// Compile a .hwspec file into Python/TS/Rust SDKs, Home Assistant MQTT Discovery, and Wireshark Lua
     Compile {
@@ -97,11 +110,14 @@ enum Commands {
         #[arg(long, default_value = "./generated")]
         out: PathBuf,
     },
-    /// Run a stateful Virtual Hardware Twin (.hwtwin) UDP server from any .hwspec
+    /// Run a stateful Virtual Hardware Twin (.hwtwin) server (UDP, TCP, or USB/IP v1.1.1) from any .hwspec
     Twin {
         /// Path to the .hwspec YAML file
         spec: PathBuf,
-        /// Local UDP bind address
+        /// Twin wire protocol: udp, tcp, or usbip (standard Linux/Windows USB/IP v1.1.1)
+        #[arg(long, value_enum, default_value_t = TwinProtocol::Udp)]
+        protocol: TwinProtocol,
+        /// Local bind address (default 127.0.0.1:55443; USB/IP standard port is 3240)
         #[arg(long, default_value = "127.0.0.1:55443")]
         bind: SocketAddr,
         #[arg(long, default_value_t = 0)]
@@ -180,12 +196,24 @@ async fn main() -> Result<()> {
             spec,
             virtual_device,
             udp,
-        } => commands::run_verify(&spec, virtual_device.as_deref(), udp).await,
+            serial,
+            usb,
+        } => {
+            commands::run_verify(
+                &spec,
+                virtual_device.as_deref(),
+                udp,
+                serial.as_deref(),
+                usb.as_deref(),
+            )
+            .await
+        }
         Commands::Compile { spec, target, out } => {
             commands::run_compile(&spec, target.into(), &out)
         }
         Commands::Twin {
             spec,
+            protocol,
             bind,
             latency_ms,
             drop_rate,
@@ -198,7 +226,12 @@ async fn main() -> Result<()> {
                 drop_rate,
                 corrupt_checksum_rate: corrupt_rate,
             };
-            commands::run_twin(&spec, bind, chaos).await
+            let proto = match protocol {
+                TwinProtocol::Udp => "udp",
+                TwinProtocol::Tcp => "tcp",
+                TwinProtocol::Usbip => "usbip",
+            };
+            commands::run_twin(&spec, proto, bind, chaos).await
         }
         Commands::Devices => commands::run_devices(),
         Commands::PullAndroidBle { out } => commands::run_pull_android_ble(&out),
