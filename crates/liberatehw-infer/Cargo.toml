@@ -1,0 +1,18 @@
+[package]
+name = "liberatehw-infer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic differential protocol inference engine: framing, field correlation, bitfields, counters, checksums, and handshake extraction"
+
+[dependencies]
+hex = { workspace = true }
+liberatehw-capture = { workspace = true }
+liberatehw-checksum = { workspace = true }
+liberatehw-spec = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

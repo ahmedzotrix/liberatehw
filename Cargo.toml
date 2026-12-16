@@ -4,6 +4,7 @@ members = [
     "crates/liberatehw-checksum",
     "crates/liberatehw-spec",
     "crates/liberatehw-capture",
+    "crates/liberatehw-infer",
 ]
 
 [workspace.package]
@@ -21,6 +22,7 @@ thiserror = "2.0"
 
 liberatehw-checksum = { path = "crates/liberatehw-checksum" }
 liberatehw-spec = { path = "crates/liberatehw-spec" }
+liberatehw-capture = { path = "crates/liberatehw-capture" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
