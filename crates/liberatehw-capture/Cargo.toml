@@ -1,0 +1,17 @@
+[package]
+name = "liberatehw-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Unified .hwcap capture model, USBPcap/usbmon/btsnoop/JSONL parsers, and Shannon entropy encryption detector"
+
+[dependencies]
+hex = { workspace = true }
+liberatehw-spec = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
