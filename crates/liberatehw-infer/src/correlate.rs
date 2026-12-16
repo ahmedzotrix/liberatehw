@@ -69,9 +69,14 @@ pub fn infer_cluster_fields(
         if slider_samples.len() < 2 {
             continue;
         }
-        if let Some(field) =
+        if let Some(mut field) =
             infer_slider_field(action_id, &slider_samples, frame_len, variable_cols, &claimed_full_bytes)
         {
+            // Seed default_value from the cluster's initial template packet so unified frames
+            // reproduce pre-sweep baseline states accurately.
+            if let Some(first_pkt) = packets.first() {
+                field.spec.default_value = Some(decode_initial_slider_value(&field.spec, &first_pkt.payload));
+            }
             for b in field.spec.offset..field.spec.offset + field.spec.kind.byte_len() {
                 claimed_full_bytes.insert(b);
             }
@@ -91,9 +96,16 @@ pub fn infer_cluster_fields(
         if enum_samples.len() < 2 {
             continue;
         }
-        if let Some(field) =
+        if let Some(mut field) =
             infer_enum_field(action_id, &enum_samples, variable_cols, &claimed_full_bytes)
         {
+            if let Some(first_pkt) = packets.first()
+                && let FieldKind::Enum { ref variants } = field.spec.kind
+                && let Some(&b) = first_pkt.payload.get(field.spec.offset)
+                && let Some((name, _)) = variants.iter().find(|(_, v)| **v == b)
+            {
+                field.spec.default_value = Some(FieldValue::Enum(name.clone()));
+            }
             claimed_full_bytes.insert(field.spec.offset);
             results.push(field);
         }
@@ -520,4 +532,29 @@ pub fn linear_fit(xs: &[f64], ys: &[f64]) -> Option<(f64, f64, f64)> {
     let r = sxy / (sxx * syy).sqrt();
     let r2 = (r * r).clamp(0.0, 1.0);
     Some((r2, slope, intercept))
+}
+
+fn decode_initial_slider_value(spec: &FieldSpec, payload: &[u8]) -> FieldValue {
+    let raw = match spec.kind {
+        FieldKind::UInt { bytes: 2, endian } => {
+            let b0 = payload.get(spec.offset).copied().unwrap_or(0);
+            let b1 = payload.get(spec.offset + 1).copied().unwrap_or(0);
+            let v = match endian {
+                Endianness::Big => u16::from_be_bytes([b0, b1]),
+                Endianness::Little => u16::from_le_bytes([b0, b1]),
+            };
+            i64::from(v)
+        }
+        _ => i64::from(payload.get(spec.offset).copied().unwrap_or(0)),
+    };
+
+    if let (Some(ui_min), Some(ui_max), Some(raw_min), Some(raw_max)) =
+        (spec.ui_min, spec.ui_max, spec.raw_min, spec.raw_max)
+        && raw_max != raw_min
+    {
+        let ratio = (raw - raw_min) as f64 / (raw_max - raw_min) as f64;
+        return FieldValue::Float(ui_min + ratio * (ui_max - ui_min));
+    }
+
+    FieldValue::Float(raw as f64)
 }
