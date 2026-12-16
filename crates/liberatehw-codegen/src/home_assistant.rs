@@ -45,7 +45,7 @@ pub fn generate_home_assistant(spec: &HwSpec) -> Result<Vec<GeneratedFile>, Code
                         "device": device_block,
                     }),
                 ),
-                FieldKind::UInt { .. } | FieldKind::Int { .. } => {
+                FieldKind::UInt { .. } | FieldKind::Int { .. } | FieldKind::Float32 { .. } => {
                     let min = field
                         .ui_min
                         .or_else(|| field.raw_min.map(|v| v as f64))
@@ -68,6 +68,17 @@ pub fn generate_home_assistant(spec: &HwSpec) -> Result<Vec<GeneratedFile>, Code
                     }
                     ("number", p)
                 }
+                FieldKind::AsciiString { len } => (
+                    "text",
+                    json!({
+                        "name": field.label,
+                        "unique_id": unique_id,
+                        "command_topic": format!("{topic_prefix}/set"),
+                        "state_topic": format!("{topic_prefix}/state"),
+                        "max": len,
+                        "device": device_block,
+                    }),
+                ),
                 FieldKind::Enum { variants } => (
                     "select",
                     json!({

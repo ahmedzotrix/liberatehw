@@ -285,3 +285,94 @@ fn test_exported_json_schema_is_valid_json() {
     let parsed: serde_json::Value = serde_json::from_str(schema_text).unwrap();
     assert_eq!(parsed["title"], "LiberateHW .hwspec v1");
 }
+
+#[test]
+fn test_float32_ascii_decode_any_frame_and_spec_diff() {
+    use liberatehw_spec::{decode_any_frame, diff_specs};
+
+    let mut spec = sample_lamp_spec();
+    spec.commands.push(CommandSpec {
+        id: "set_calib".to_string(),
+        name: "Set Calibration".to_string(),
+        endpoint: "uart:115200".to_string(),
+        frame_len: 12,
+        template_hex: "AA 55 09 00 00 00 00 43 48 31 00 00".to_string(),
+        constant_mask: vec![
+            true, true, true, false, false, false, false, false, false, false, false, false,
+        ],
+        fields: vec![
+            FieldSpec {
+                name: "gain".to_string(),
+                label: "Gain".to_string(),
+                offset: 3,
+                kind: FieldKind::Float32 {
+                    endian: Endianness::Little,
+                },
+                raw_min: None,
+                raw_max: None,
+                ui_min: Some(0.1),
+                ui_max: Some(10.0),
+                unit: Some("x".to_string()),
+                scale: None,
+                value_offset: None,
+                default_value: Some(FieldValue::Float(1.5)),
+            },
+            FieldSpec {
+                name: "tag".to_string(),
+                label: "Channel Tag".to_string(),
+                offset: 7,
+                kind: FieldKind::AsciiString { len: 4 },
+                raw_min: None,
+                raw_max: None,
+                ui_min: None,
+                ui_max: None,
+                unit: None,
+                scale: None,
+                value_offset: None,
+                default_value: Some(FieldValue::Text("CH1".to_string())),
+            },
+        ],
+        checksum: Some(FrameChecksumSpec {
+            algorithm: ChecksumAlgorithm::Xor8,
+            placement: ChecksumPlacement {
+                range_start: 0,
+                trailer_bytes: 0,
+                field_len: 1,
+                endian: Endianness::Big,
+            },
+        }),
+        expected_ack_prefix_hex: None,
+    });
+    spec.validate()
+        .expect("spec with Float32 + AsciiString must be valid");
+
+    let mut vals = BTreeMap::new();
+    vals.insert("gain".to_string(), FieldValue::Float(2.25));
+    vals.insert("tag".to_string(), FieldValue::Text("OUT2".to_string()));
+    let mut frame = encode_command(&spec, "set_calib", &vals, None).unwrap();
+    let decoded = decode_any_frame(&spec, &frame).expect("must dissect valid frame");
+    assert_eq!(decoded.matched_id, "set_calib");
+    assert_eq!(decoded.checksum.as_ref().map(|c| c.valid), Some(true));
+    assert_eq!(
+        decoded.fields.get("tag"),
+        Some(&FieldValue::Text("OUT2".to_string()))
+    );
+    if let Some(FieldValue::Float(g)) = decoded.fields.get("gain") {
+        assert!((*g - 2.25).abs() < 1e-5);
+    } else {
+        panic!("expected float gain");
+    }
+
+    // Corrupt checksum byte — decode_any_frame must still decode fields and flag checksum invalid!
+    let last = frame.len() - 1;
+    frame[last] ^= 0xFF;
+    let bad = decode_any_frame(&spec, &frame).expect("must dissect frame with bad checksum");
+    assert_eq!(bad.checksum.as_ref().map(|c| c.valid), Some(false));
+
+    // Spec diff test
+    let old = sample_lamp_spec();
+    let d = diff_specs(&old, &spec);
+    assert!(!d.is_empty());
+    assert_eq!(d.added_commands, vec!["set_calib".to_string()]);
+    assert!(d.format_summary().contains("+ command: set_calib"));
+}

@@ -108,7 +108,9 @@ export type FieldKind =
   | { type: "enum"; variants: Record<string, number> }
   | { type: "color_rgb" }
   | { type: "sequence_counter"; bytes: number; endian: "big" | "little" }
-  | { type: "length_field"; bytes: number; endian: "big" | "little"; overhead_offset: number };
+  | { type: "length_field"; bytes: number; endian: "big" | "little"; overhead_offset: number }
+  | { type: "float32"; endian: "big" | "little" }
+  | { type: "ascii_string"; len: number };
 
 export type FieldValue =
   | { kind: "u_int"; value: number }
@@ -116,7 +118,8 @@ export type FieldValue =
   | { kind: "float"; value: number }
   | { kind: "bool"; value: boolean }
   | { kind: "enum"; value: string }
-  | { kind: "rgb"; value: { r: number; g: number; b: number } };
+  | { kind: "rgb"; value: { r: number; g: number; b: number } }
+  | { kind: "text"; value: string };
 
 export interface FieldSpec {
   name: string;
@@ -231,4 +234,56 @@ export interface StreamEvent {
   direction: string;
   hex: string;
   note: string;
+}
+
+export interface ChecksumDiagnostic {
+  algorithm: string;
+  expected_hex: string;
+  actual_hex: string;
+  valid: boolean;
+}
+
+export interface FrameDecodeReport {
+  matched_kind: string;
+  matched_id: string;
+  matched_name: string;
+  frame_len: number;
+  fields: Record<string, FieldValue>;
+  checksum?: ChecksumDiagnostic | null;
+}
+
+export interface ActionLabelDto {
+  action_id: string;
+  value:
+    | { kind: "slider"; value: number }
+    | { kind: "toggle"; value: boolean }
+    | { kind: "enum"; value: string }
+    | { kind: "text"; value: string }
+    | { kind: "rgb"; value: { r: number; g: number; b: number } }
+    | { kind: "init" };
+}
+
+export interface CapturedPacketDto {
+  seq: number;
+  timestamp_us: number;
+  direction: "host_to_device" | "device_to_host";
+  endpoint: string;
+  payload: number[];
+  action?: ActionLabelDto | null;
+}
+
+export interface CaptureSessionDto {
+  session_id: string;
+  device_name: string;
+  transport: TransportKind;
+  device_hint?: string | null;
+  warnings: string[];
+  packets: CapturedPacketDto[];
+}
+
+export interface RegistryMatchItem {
+  vendor_id: number;
+  product_id: number;
+  product?: string | null;
+  entry: RegistryEntry;
 }

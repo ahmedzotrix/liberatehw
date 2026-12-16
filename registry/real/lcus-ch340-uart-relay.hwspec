@@ -1,0 +1,58 @@
+schema_version: "1.0"
+device:
+  id: lcus-ch340-uart-relay
+  name: LCUS CH340 USB-Serial Relay Module
+  vendor: LCUS / WCH CH340
+  model: LCUS-4-USB
+  category: generic
+  description: Standard 4-byte Sum-8 UART protocol (0xA0 <channel> <state> <sum8>) for LCUS 1-to-8 channel USB-Serial relays
+  transport: serial_uart
+  fingerprint:
+    usb_vid: 6790
+    usb_pid: 29987
+    baud_rate: 9600
+handshake: []
+commands:
+  - id: set_relay_channel
+    name: Set Relay Channel
+    endpoint: "uart:9600"
+    frame_len: 4
+    template_hex: "A0 01 01 A2"
+    constant_mask: [true, false, false, false]
+    fields:
+      - name: channel
+        label: Relay Channel
+        offset: 1
+        kind:
+          type: enum
+          variants:
+            ch1: 1
+            ch2: 2
+            ch3: 3
+            ch4: 4
+        default_value:
+          kind: enum
+          value: ch1
+      - name: relay_on
+        label: Relay State
+        offset: 2
+        kind:
+          type: bool
+          true_value: 1
+          false_value: 0
+        default_value:
+          kind: bool
+          value: true
+    checksum:
+      algorithm:
+        kind: sum8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

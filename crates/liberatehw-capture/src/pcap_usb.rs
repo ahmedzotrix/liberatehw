@@ -2,9 +2,9 @@ use liberatehw_spec::TransportKind;
 
 use crate::session::{CaptureError, CaptureSession, Direction};
 
-const LINKTYPE_ETHERNET: u32 = 1;
-const LINKTYPE_USB_LINUX_MMAPPED: u32 = 220;
-const LINKTYPE_USBPCAP: u32 = 249;
+pub(crate) const LINKTYPE_ETHERNET: u32 = 1;
+pub(crate) const LINKTYPE_USB_LINUX_MMAPPED: u32 = 220;
+pub(crate) const LINKTYPE_USBPCAP: u32 = 249;
 
 /// Maximum packets parsed from a single untrusted capture file (DoS ceiling).
 pub const MAX_CAPTURE_PACKETS: usize = 50_000;
@@ -102,7 +102,7 @@ pub fn parse_pcap(
                 parse_usbmon_record(pkt_data, timestamp_us, filter_device, &mut session);
             }
             LINKTYPE_ETHERNET => {
-                parse_ethernet_udp_record(pkt_data, timestamp_us, &mut session);
+                parse_ethernet_ip_record(pkt_data, timestamp_us, &mut session);
             }
             _ => {}
         }
@@ -111,7 +111,7 @@ pub fn parse_pcap(
     Ok(session)
 }
 
-fn parse_usbpcap_record(
+pub(crate) fn parse_usbpcap_record(
     pkt: &[u8],
     timestamp_us: u64,
     filter_device: Option<u16>,
@@ -155,7 +155,7 @@ fn parse_usbpcap_record(
     session.push_packet(timestamp_us, direction, endpoint, payload.to_vec(), None);
 }
 
-fn parse_usbmon_record(
+pub(crate) fn parse_usbmon_record(
     pkt: &[u8],
     timestamp_us: u64,
     filter_device: Option<u16>,
@@ -194,8 +194,12 @@ fn parse_usbmon_record(
     session.push_packet(timestamp_us, direction, endpoint, payload.to_vec(), None);
 }
 
-fn parse_ethernet_udp_record(pkt: &[u8], timestamp_us: u64, session: &mut CaptureSession) {
-    if pkt.len() < 42 {
+pub(crate) fn parse_ethernet_ip_record(
+    pkt: &[u8],
+    timestamp_us: u64,
+    session: &mut CaptureSession,
+) {
+    if pkt.len() < 34 {
         return;
     }
     let ethertype = u16::from_be_bytes([pkt[12], pkt[13]]);
@@ -203,37 +207,78 @@ fn parse_ethernet_udp_record(pkt: &[u8], timestamp_us: u64, session: &mut Captur
         return;
     }
     let ihl = usize::from(pkt[14] & 0x0F) * 4;
-    if ihl < 20 || pkt.len() < 14 + ihl + 8 {
+    if ihl < 20 || pkt.len() < 14 + ihl {
         return;
     }
-    if pkt[23] != 17 {
-        return;
+    let total_ip_len = usize::from(u16::from_be_bytes([pkt[16], pkt[17]]));
+    let ip_end = 14usize.saturating_add(total_ip_len).min(pkt.len());
+    let proto = pkt[23];
+    let l4_start = 14 + ihl;
+
+    if proto == 17 {
+        // UDP
+        if ip_end < l4_start + 8 {
+            return;
+        }
+        let src_port = u16::from_be_bytes([pkt[l4_start], pkt[l4_start + 1]]);
+        let dst_port = u16::from_be_bytes([pkt[l4_start + 2], pkt[l4_start + 3]]);
+        let udp_len = usize::from(u16::from_be_bytes([pkt[l4_start + 4], pkt[l4_start + 5]]));
+        let payload_start = l4_start.saturating_add(8);
+        let payload_end = l4_start.saturating_add(udp_len).min(ip_end);
+        let Some(payload) = pkt.get(payload_start..payload_end) else {
+            return;
+        };
+        if payload.is_empty() || payload.len() > MAX_PACKET_BYTES {
+            return;
+        }
+        let direction = if dst_port < src_port {
+            Direction::HostToDevice
+        } else {
+            Direction::DeviceToHost
+        };
+        let port = dst_port.min(src_port);
+        session.push_packet(
+            timestamp_us,
+            direction,
+            format!("udp:{port}"),
+            payload.to_vec(),
+            None,
+        );
+    } else if proto == 6 {
+        // TCP (extract non-empty application payload segments)
+        if ip_end < l4_start + 20 {
+            return;
+        }
+        let src_port = u16::from_be_bytes([pkt[l4_start], pkt[l4_start + 1]]);
+        let dst_port = u16::from_be_bytes([pkt[l4_start + 2], pkt[l4_start + 3]]);
+        let data_offset = usize::from((pkt[l4_start + 12] >> 4) & 0x0F) * 4;
+        if data_offset < 20 {
+            return;
+        }
+        let payload_start = l4_start.saturating_add(data_offset);
+        let Some(payload) = pkt.get(payload_start..ip_end) else {
+            return;
+        };
+        if payload.is_empty() || payload.len() > MAX_PACKET_BYTES {
+            return;
+        }
+        let direction = if dst_port < src_port {
+            Direction::HostToDevice
+        } else {
+            Direction::DeviceToHost
+        };
+        let port = dst_port.min(src_port);
+        if session.transport == TransportKind::LanUdp {
+            session.transport = TransportKind::LanTcp;
+        }
+        session.push_packet(
+            timestamp_us,
+            direction,
+            format!("tcp:{port}"),
+            payload.to_vec(),
+            None,
+        );
     }
-    let udp_start = 14 + ihl;
-    let src_port = u16::from_be_bytes([pkt[udp_start], pkt[udp_start + 1]]);
-    let dst_port = u16::from_be_bytes([pkt[udp_start + 2], pkt[udp_start + 3]]);
-    let udp_len = usize::from(u16::from_be_bytes([pkt[udp_start + 4], pkt[udp_start + 5]]));
-    let payload_start = udp_start.saturating_add(8);
-    let payload_end = udp_start.saturating_add(udp_len).min(pkt.len());
-    let Some(payload) = pkt.get(payload_start..payload_end) else {
-        return;
-    };
-    if payload.is_empty() || payload.len() > MAX_PACKET_BYTES {
-        return;
-    }
-    let direction = if dst_port < src_port {
-        Direction::HostToDevice
-    } else {
-        Direction::DeviceToHost
-    };
-    let port = dst_port.min(src_port);
-    session.push_packet(
-        timestamp_us,
-        direction,
-        format!("udp:{port}"),
-        payload.to_vec(),
-        None,
-    );
 }
 
 fn read_u32(slice: &[u8], little_endian: bool) -> u32 {

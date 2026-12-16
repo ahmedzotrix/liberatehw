@@ -134,6 +134,13 @@ pub enum FieldKind {
         #[serde(default)]
         overhead_offset: i32,
     },
+    Float32 {
+        #[serde(default)]
+        endian: Endianness,
+    },
+    AsciiString {
+        len: usize,
+    },
 }
 
 fn default_true_byte() -> u8 {
@@ -155,6 +162,8 @@ impl FieldKind {
             | Self::LengthField { bytes, .. } => *bytes,
             Self::Bool { .. } | Self::BitFlag { .. } | Self::Enum { .. } => 1,
             Self::ColorRgb => 3,
+            Self::Float32 { .. } => 4,
+            Self::AsciiString { len } => *len,
         }
     }
 
@@ -175,6 +184,7 @@ pub enum FieldValue {
     Bool(bool),
     Enum(String),
     Rgb { r: u8, g: u8, b: u8 },
+    Text(String),
 }
 
 /// Specification of a single field inside a command or telemetry frame.

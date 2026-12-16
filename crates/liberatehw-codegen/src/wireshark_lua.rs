@@ -52,9 +52,14 @@ pub fn generate_wireshark_lua(spec: &HwSpec) -> Vec<GeneratedFile> {
                 FieldKind::Int { bytes: 1, .. } => "ProtoField.int8",
                 FieldKind::Int { bytes: 2, .. } => "ProtoField.int16",
                 FieldKind::Int { .. } => "ProtoField.int32",
+                FieldKind::Float32 { .. } => "ProtoField.float",
+                FieldKind::AsciiString { .. } => "ProtoField.string",
                 FieldKind::ColorRgb => "ProtoField.bytes",
             };
-            let base = if matches!(field.kind, FieldKind::ColorRgb) {
+            let base = if matches!(
+                field.kind,
+                FieldKind::ColorRgb | FieldKind::Float32 { .. } | FieldKind::AsciiString { .. }
+            ) {
                 ""
             } else {
                 ", base.DEC"
@@ -75,6 +80,8 @@ pub fn generate_wireshark_lua(spec: &HwSpec) -> Vec<GeneratedFile> {
                 } | FieldKind::SequenceCounter {
                     endian: Endianness::Little,
                     ..
+                } | FieldKind::Float32 {
+                    endian: Endianness::Little,
                 }
             );
             this_fields.push((var_name.clone(), field.offset, field.kind.byte_len(), is_le));

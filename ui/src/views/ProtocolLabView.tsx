@@ -1,16 +1,27 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Translations } from "../i18n/translations";
-import type { InferenceReport, VerificationReport } from "../types";
+import type {
+  ActionLabelDto,
+  CaptureSessionDto,
+  FrameDecodeReport,
+  HwSpec,
+  InferenceReport,
+  VerificationReport,
+} from "../types";
 import { api } from "../lib/api";
+import { BidiText } from "../components/BidiText";
 import { LtrToken } from "../components/LtrToken";
 import { CheckCircleIcon, CopyIcon } from "../components/Icons";
 
 interface ProtocolLabViewProps {
   t: Translations;
   report: InferenceReport | null;
+  session: CaptureSessionDto | null;
   specYaml: string;
   activeVirtualId?: string;
   verification: VerificationReport | null;
+  onSpecUpdated: (spec: HwSpec, yaml: string) => void;
+  onAnnotated: (session: CaptureSessionDto, report: InferenceReport, yaml: string) => void;
   onVerified: (v: VerificationReport, state: Record<string, unknown>) => void;
   onGoCapture: () => void;
 }
@@ -18,9 +29,12 @@ interface ProtocolLabViewProps {
 export function ProtocolLabView({
   t,
   report,
+  session,
   specYaml,
   activeVirtualId,
   verification,
+  onSpecUpdated,
+  onAnnotated,
   onVerified,
   onGoCapture,
 }: ProtocolLabViewProps) {
@@ -28,6 +42,44 @@ export function ProtocolLabView({
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Live Editable YAML Workbench state
+  const [editingYaml, setEditingYaml] = useState(false);
+  const [yamlDraft, setYamlDraft] = useState(specYaml);
+  const [yamlStatus, setYamlStatus] = useState<string | null>(null);
+  const [yamlError, setYamlError] = useState<string | null>(null);
+
+  // Live Hex Frame Dissector state
+  const [decodeInput, setDecodeInput] = useState("");
+  const [decodeResult, setDecodeResult] = useState<FrameDecodeReport | null>(null);
+  const [decodeError, setDecodeError] = useState<string | null>(null);
+
+  // Interactive Packet Annotator state
+  const [annSeq, setAnnSeq] = useState<number>(0);
+  const [annActionId, setAnnActionId] = useState("brightness");
+  const [annValueRaw, setAnnValueRaw] = useState("50");
+  const [annBusy, setAnnBusy] = useState(false);
+  const [annError, setAnnError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setYamlDraft(specYaml);
+    setYamlStatus(null);
+    setYamlError(null);
+  }, [specYaml]);
+
+  useEffect(() => {
+    const firstCmd = report?.spec.commands[0];
+    if (firstCmd) {
+      setDecodeInput(firstCmd.template_hex);
+      setDecodeResult(null);
+      setDecodeError(null);
+    }
+  }, [report?.spec.device.id]);
+
+  useEffect(() => {
+    const firstTx = session?.packets.find((p) => p.direction === "host_to_device");
+    if (firstTx) setAnnSeq(firstTx.seq);
+  }, [session?.session_id]);
 
   if (!report) {
     return (
@@ -66,6 +118,57 @@ export function ProtocolLabView({
     setTimeout(() => setCopied(false), 1500);
   }
 
+  async function handleApplyYaml() {
+    setYamlError(null);
+    setYamlStatus(null);
+    try {
+      const res = await api.validateSpec(yamlDraft);
+      onSpecUpdated(res.spec, res.spec_yaml);
+      setYamlDraft(res.spec_yaml);
+      setYamlStatus(t.yamlAppliedMsg);
+      setEditingYaml(false);
+    } catch (e) {
+      setYamlError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleDecodeHex() {
+    if (!decodeInput.trim()) return;
+    setDecodeError(null);
+    setDecodeResult(null);
+    try {
+      const res = await api.decodeFrame(specYaml, decodeInput);
+      setDecodeResult(res.decoded);
+    } catch (e) {
+      setDecodeError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleAnnotateReinfer() {
+    if (!session || !annActionId.trim()) return;
+    setAnnBusy(true);
+    setAnnError(null);
+    try {
+      const trimmed = annValueRaw.trim();
+      let val: ActionLabelDto["value"];
+      if (trimmed.toLowerCase() === "true" || trimmed.toLowerCase() === "false") {
+        val = { kind: "toggle", value: trimmed.toLowerCase() === "true" };
+      } else if (trimmed !== "" && !Number.isNaN(Number(trimmed))) {
+        val = { kind: "slider", value: Number(trimmed) };
+      } else {
+        val = { kind: "text", value: trimmed };
+      }
+      const res = await api.annotateCapture(session, {
+        [annSeq]: { action_id: annActionId.trim(), value: val },
+      });
+      onAnnotated(res.session, res.report, res.spec_yaml);
+    } catch (e) {
+      setAnnError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAnnBusy(false);
+    }
+  }
+
   return (
     <>
       <div className="metrics-strip">
@@ -101,7 +204,9 @@ export function ProtocolLabView({
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="section-heading">{t.heatmapHeading}</h2>
+              <h2 className="section-heading">
+              <BidiText text={t.heatmapHeading} />
+            </h2>
               <p className="section-note">
                 {t.checksumLabel}:{" "}
                 <strong>
@@ -178,8 +283,12 @@ export function ProtocolLabView({
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="section-heading">{t.verifyHeading}</h2>
-            <p className="section-note">{t.verifyNote}</p>
+            <h2 className="section-heading">
+              <BidiText text={t.verifyHeading} />
+            </h2>
+            <p className="section-note">
+              <BidiText text={t.verifyNote} />
+            </p>
           </div>
           {activeVirtualId && (
             <button
@@ -273,14 +382,191 @@ export function ProtocolLabView({
 
         <section className="panel">
           <div className="panel-header">
-            <h2 className="section-heading">{t.yamlHeading}</h2>
-            <button type="button" className="btn" onClick={handleCopyYaml}>
-              <CopyIcon />
-              {copied ? t.copied : t.copyYaml}
+            <h2 className="section-heading">
+              <BidiText text={t.yamlHeading} />
+            </h2>
+            <div className="segmented">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setEditingYaml((v) => !v);
+                  setYamlDraft(specYaml);
+                  setYamlError(null);
+                }}
+              >
+                <BidiText text={t.editYamlBtn} />
+              </button>
+              {editingYaml && (
+                <button type="button" className="btn btn-primary" onClick={() => void handleApplyYaml()}>
+                  <BidiText text={t.applyYamlBtn} />
+                </button>
+              )}
+              <button type="button" className="btn" onClick={handleCopyYaml}>
+                <CopyIcon />
+                <BidiText text={copied ? t.copied : t.copyYaml} />
+              </button>
+            </div>
+          </div>
+          {yamlError && (
+            <div role="alert" className="alert-banner" style={{ marginBottom: "0.75rem" }}>
+              {yamlError}
+            </div>
+          )}
+          {yamlStatus && (
+            <p className="section-note" style={{ marginBottom: "0.5rem" }}>
+              <span className="status-tag verified">{yamlStatus}</span>
+            </p>
+          )}
+          {editingYaml ? (
+            <textarea
+              dir="ltr"
+              className="code-block yaml-editor"
+              value={yamlDraft}
+              onChange={(e) => setYamlDraft(e.target.value)}
+              aria-label={t.yamlHeading}
+            />
+          ) : (
+            <pre className="code-block code-block-wrap">{specYaml}</pre>
+          )}
+        </section>
+      </div>
+
+      <div className="split-grid">
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="section-heading">
+                <BidiText text={t.decodeHeading} />
+              </h2>
+              <p className="section-note">
+                <BidiText text={t.decodeNote} />
+              </p>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem" }}>
+            <input
+              type="text"
+              className="mono"
+              dir="ltr"
+              style={{ flex: 1 }}
+              value={decodeInput}
+              onChange={(e) => setDecodeInput(e.target.value)}
+              placeholder={t.decodePlaceholder}
+              aria-label={t.decodeHeading}
+            />
+            <button type="button" className="btn btn-primary" onClick={() => void handleDecodeHex()}>
+              {t.decodeBtn}
             </button>
           </div>
-          <pre className="code-block code-block-wrap">{specYaml}</pre>
+          {decodeError && (
+            <div role="alert" className="alert-banner">
+              {decodeError}
+            </div>
+          )}
+          {decodeResult && (
+            <div className="control-group">
+              <div className="tag-row">
+                <span className="spec-chip">
+                  <LtrToken mono>
+                    {decodeResult.matched_kind}:{decodeResult.matched_id}
+                  </LtrToken>
+                </span>
+                <span className="spec-chip">
+                  <LtrToken mono>{decodeResult.frame_len} B</LtrToken>
+                </span>
+                {decodeResult.checksum && (
+                  <span
+                    className={`status-tag ${decodeResult.checksum.valid ? "verified" : "danger"}`}
+                  >
+                    <BidiText
+                      text={
+                        decodeResult.checksum.valid
+                          ? t.checksumValidLabel
+                          : t.checksumInvalidLabel
+                      }
+                    />{" "}
+                    <LtrToken mono>
+                      ({decodeResult.checksum.algorithm}: {decodeResult.checksum.actual_hex}
+                      {decodeResult.checksum.valid
+                        ? ""
+                        : ` != ${decodeResult.checksum.expected_hex}`}
+                      )
+                    </LtrToken>
+                  </span>
+                )}
+              </div>
+              <pre className="code-block code-block-compact">
+                {JSON.stringify(decodeResult.fields, null, 2)}
+              </pre>
+            </div>
+          )}
         </section>
+
+        {session && session.packets.length > 0 && (
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2 className="section-heading">
+                  <BidiText text={t.annotatorHeading} />
+                </h2>
+                <p className="section-note">
+                  <BidiText text={t.annotatorNote} />
+                </p>
+              </div>
+            </div>
+            <div className="control-group">
+              <select
+                value={annSeq}
+                onChange={(e) => setAnnSeq(Number(e.target.value))}
+                className="mono"
+                dir="ltr"
+                aria-label={t.annotatorHeading}
+              >
+                {session.packets
+                  .filter((p) => p.direction === "host_to_device")
+                  .slice(0, 20)
+                  .map((p) => (
+                    <option key={p.seq} value={p.seq}>
+                      #{p.seq} [{p.endpoint}]{" "}
+                      {p.payload
+                        .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
+                        .join(" ")}
+                    </option>
+                  ))}
+              </select>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <input
+                  type="text"
+                  value={annActionId}
+                  onChange={(e) => setAnnActionId(e.target.value)}
+                  placeholder={t.actionIdLabel}
+                  style={{ flex: 1, minWidth: "130px" }}
+                />
+                <input
+                  type="text"
+                  value={annValueRaw}
+                  onChange={(e) => setAnnValueRaw(e.target.value)}
+                  placeholder={t.actionValueLabel}
+                  style={{ flex: 1, minWidth: "130px" }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={annBusy}
+                  onClick={() => void handleAnnotateReinfer()}
+                >
+                  {t.annotateReinferBtn}
+                </button>
+              </div>
+              {annError && (
+                <div role="alert" className="alert-banner">
+                  {annError}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
       </div>
     </>
   );

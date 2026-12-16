@@ -1,0 +1,101 @@
+schema_version: "1.0"
+device:
+  id: govee-h6159-ble-led
+  name: Govee H6159 BLE RGB LED Strip
+  vendor: Govee
+  model: H6159
+  category: lighting
+  description: Documented 20-byte XOR-8 BLE GATT protocol used by Govee H6159/H6110/H6160 RGB LED strips
+  transport: ble_gatt
+  fingerprint:
+    ble_service_uuids:
+      - "00010203-0405-0607-0809-0a0b0c0d1910"
+    ble_name_prefix: ihoment_H6159
+handshake: []
+commands:
+  - id: set_power
+    name: Set Power
+    endpoint: "00010203-0405-0607-0809-0a0b0c0d2b11"
+    frame_len: 20
+    template_hex: "33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33"
+    constant_mask: [true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false]
+    fields:
+      - name: power
+        label: Power
+        offset: 2
+        kind:
+          type: bool
+          true_value: 1
+          false_value: 0
+        default_value:
+          kind: bool
+          value: true
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+  - id: set_brightness
+    name: Set Brightness
+    endpoint: "00010203-0405-0607-0809-0a0b0c0d2b11"
+    frame_len: 20
+    template_hex: "33 04 FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 C8"
+    constant_mask: [true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false]
+    fields:
+      - name: brightness
+        label: Brightness
+        offset: 2
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 0
+        raw_max: 255
+        ui_min: 0.0
+        ui_max: 100.0
+        unit: "%"
+        default_value:
+          kind: float
+          value: 80.0
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+  - id: set_color
+    name: Set RGB Color
+    endpoint: "00010203-0405-0607-0809-0a0b0c0d2b11"
+    frame_len: 20
+    template_hex: "33 05 02 FF 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4B"
+    constant_mask: [true, true, true, false, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, false]
+    fields:
+      - name: color
+        label: RGB Color
+        offset: 3
+        kind:
+          type: color_rgb
+        default_value:
+          kind: rgb
+          value:
+            r: 255
+            g: 128
+            b: 0
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

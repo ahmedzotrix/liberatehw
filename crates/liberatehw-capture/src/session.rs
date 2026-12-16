@@ -34,6 +34,7 @@ pub enum ActionValue {
     Toggle(bool),
     Enum(String),
     Rgb { r: u8, g: u8, b: u8 },
+    Text(String),
     Init,
     Telemetry(BTreeMap<String, f64>),
 }

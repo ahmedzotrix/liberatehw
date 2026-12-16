@@ -65,7 +65,6 @@ export function CodegenView({ t, spec, specYaml, onGoCapture }: CodegenViewProps
             <LtrToken>{spec.device.name}</LtrToken> —{" "}
             <LtrToken mono>{bundle?.files.length ?? 0}</LtrToken> {t.filesLabel}
           </h2>
-          <p className="section-note">{t.codegenSubtitle}</p>
         </div>
         <div className="segmented">
           <button type="button" className="btn" onClick={runCompile}>

@@ -1,0 +1,129 @@
+schema_version: '1.0'
+device:
+  id: voltpulse_uart_bench_power_meter
+  name: VoltPulse UART Bench Power Meter
+  vendor: Inferred
+  model: VP-240 UART
+  category: generic
+  description: Automatically inferred by LiberateHW from 20 captured packets
+  transport: serial_uart
+  fingerprint: {}
+handshake: []
+commands:
+- id: set_voltage_limit_v
+  name: Set Voltage Limit V
+  endpoint: uart:115200
+  frame_len: 8
+  template_hex: 7E 01 00 00 A0 40 3A D4
+  constant_mask:
+  - true
+  - true
+  - false
+  - false
+  - false
+  - false
+  - false
+  - false
+  fields:
+  - name: voltage_limit_v
+    label: Voltage Limit V
+    offset: 2
+    kind:
+      type: float32
+      endian: little
+    ui_min: 5.0
+    ui_max: 24.0
+    default_value:
+      kind: float
+      value: 5.0
+  checksum:
+    algorithm:
+      kind: crc16
+      name: CRC-16/XMODEM
+      poly: 4129
+      init: 0
+      ref_in: false
+      ref_out: false
+      xor_out: 0
+    placement:
+      range_start: 0
+      trailer_bytes: 0
+      field_len: 2
+      endian: big
+  expected_ack_prefix_hex: 7E 91 00
+- id: set_channel_label
+  name: Set Channel Label
+  endpoint: uart:115200
+  frame_len: 8
+  template_hex: 7E 02 43 48 30 31 E3 17
+  constant_mask:
+  - true
+  - true
+  - false
+  - false
+  - false
+  - false
+  - false
+  - false
+  fields:
+  - name: channel_label
+    label: Channel Label
+    offset: 2
+    kind:
+      type: ascii_string
+      len: 4
+    default_value:
+      kind: text
+      value: CH01
+  checksum:
+    algorithm:
+      kind: crc16
+      name: CRC-16/XMODEM
+      poly: 4129
+      init: 0
+      ref_in: false
+      ref_out: false
+      xor_out: 0
+    placement:
+      range_start: 0
+      trailer_bytes: 0
+      field_len: 2
+      endian: big
+  expected_ack_prefix_hex: 7E 92 00
+telemetry:
+- id: power_telemetry
+  name: Power Telemetry
+  endpoint: uart:115200
+  min_len: 12
+  match_prefix_hex: 7E 80
+  fields:
+  - name: current_a
+    label: Current A
+    offset: 6
+    kind:
+      type: float32
+      endian: little
+  - name: voltage_v
+    label: Voltage V
+    offset: 2
+    kind:
+      type: float32
+      endian: little
+  checksum:
+    algorithm:
+      kind: crc16
+      name: CRC-16/XMODEM
+      poly: 4129
+      init: 0
+      ref_in: false
+      ref_out: false
+      xor_out: 0
+    placement:
+      range_start: 0
+      trailer_bytes: 0
+      field_len: 2
+      endian: big
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

@@ -1,0 +1,30 @@
+services:
+  studio:
+    build: .
+    container_name: liberatehw-studio
+    ports:
+      - "127.0.0.1:7878:7878"
+    volumes:
+      - ./registry:/app/registry:ro
+    command: ["ui", "--host", "0.0.0.0", "--port", "7878", "--registry", "/app/registry"]
+    restart: unless-stopped
+
+  twin-usbip:
+    build: .
+    container_name: liberatehw-twin-usbip
+    ports:
+      - "127.0.0.1:3240:3240"
+    volumes:
+      - ./registry:/app/registry:ro
+    command:
+      [
+        "twin",
+        "/app/registry/virtual/kryptonpad-kbd.hwspec",
+        "--protocol",
+        "usbip",
+        "--bind",
+        "0.0.0.0:3240",
+        "--seed",
+        "42",
+      ]
+    profiles: ["twin"]

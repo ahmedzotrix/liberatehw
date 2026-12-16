@@ -197,6 +197,11 @@ pub fn solve_checksum_with_options(
         }
     }
 
+    // Fallback to algebraic GF(2) custom CRC-8/16 polynomial discovery if catalog found no exact match.
+    if candidates.is_empty() && distinct_packets >= 4 {
+        candidates = crate::discover::discover_custom_crc(packets, options);
+    }
+
     // Deterministic ranking:
     // 1. Higher match ratio first
     // 2. Higher confidence first

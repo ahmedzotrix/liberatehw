@@ -72,11 +72,15 @@ fn emit_rust_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
         pnames.push(pname.clone());
         match &field.kind {
             FieldKind::LengthField { .. } => {}
-            FieldKind::UInt { .. } | FieldKind::Int { .. } => params.push(format!("{pname}: f64")),
+            FieldKind::UInt { .. } | FieldKind::Int { .. } | FieldKind::Float32 { .. } => {
+                params.push(format!("{pname}: f64"))
+            }
             FieldKind::Bool { .. } | FieldKind::BitFlag { .. } => {
                 params.push(format!("{pname}: bool"))
             }
-            FieldKind::Enum { .. } => params.push(format!("{pname}: &str")),
+            FieldKind::Enum { .. } | FieldKind::AsciiString { .. } => {
+                params.push(format!("{pname}: &str"))
+            }
             FieldKind::ColorRgb => params.push(format!("{pname}: (u8, u8, u8)")),
             FieldKind::SequenceCounter { .. } => params.push(format!("{pname}: Option<u32>")),
         }
@@ -309,6 +313,30 @@ fn emit_rust_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
                     }
                 }
             }
+            FieldKind::Float32 { endian } => {
+                let bytes_fn = if *endian == Endianness::Big {
+                    "to_be_bytes"
+                } else {
+                    "to_le_bytes"
+                };
+                let _ = writeln!(
+                    out,
+                    "        __lhw_buf[{off}..{}].copy_from_slice(&({pname} as f32).{bytes_fn}());",
+                    off + 4
+                );
+            }
+            FieldKind::AsciiString { len } => {
+                let _ = writeln!(
+                    out,
+                    "        let __lhw_dst = &mut __lhw_buf[{off}..{}];",
+                    off + *len
+                );
+                let _ = writeln!(out, "        __lhw_dst.fill(0);");
+                let _ = writeln!(
+                    out,
+                    "        for (i, &b) in {pname}.as_bytes().iter().take({len}).enumerate() {{ __lhw_dst[i] = if b.is_ascii() {{ b }} else {{ b'?' }}; }}"
+                );
+            }
         }
     }
 
@@ -485,6 +513,20 @@ fn emit_rust_telemetry(out: &mut String, tel: &TelemetrySpec, fn_name: &str) {
                 let _ = writeln!(
                     out,
                     "        out.insert(\"{key}\".to_string(), {expr} * {scale}_f64 + ({offset}_f64));"
+                );
+            }
+            FieldKind::Float32 { endian } => {
+                let from_fn = if *endian == Endianness::Big {
+                    "from_be_bytes"
+                } else {
+                    "from_le_bytes"
+                };
+                let _ = writeln!(
+                    out,
+                    "        out.insert(\"{key}\".to_string(), f64::from(f32::{from_fn}([raw[{off}], raw[{}], raw[{}], raw[{}]])));",
+                    off + 1,
+                    off + 2,
+                    off + 3
                 );
             }
             FieldKind::BitFlag { bit } => {

@@ -233,3 +233,79 @@ fn test_btsnoop_negative_timestamp_does_not_underflow() {
     assert_eq!(session.packets.len(), 1);
     assert_eq!(session.packets[0].timestamp_us, 0);
 }
+
+#[test]
+fn test_parse_pcapng_ethernet_tcp_and_usbpcap_plus_logic_csv() {
+    use liberatehw_capture::{parse_logic_csv, parse_pcapng};
+
+    // Build a minimal valid PCAPNG with SHB + IDB (Ethernet=1) + EPB containing IPv4/TCP payload to port 5577
+    let mut ng = Vec::new();
+    // SHB (28 bytes): type=0x0A0D0D0A, len=28, BOM=0x1A2B3C4D (LE), major=1, minor=0, section_len=-1, trailing len=28
+    ng.extend_from_slice(&0x0A0D_0D0A_u32.to_le_bytes());
+    ng.extend_from_slice(&28u32.to_le_bytes());
+    ng.extend_from_slice(&0x1A2B_3C4D_u32.to_le_bytes());
+    ng.extend_from_slice(&1u16.to_le_bytes());
+    ng.extend_from_slice(&0u16.to_le_bytes());
+    ng.extend_from_slice(&(-1i64).to_le_bytes());
+    ng.extend_from_slice(&28u32.to_le_bytes());
+
+    // IDB (20 bytes): type=1, len=20, linktype=1 (Ethernet), reserved=0, snaplen=65535, trailing len=20
+    ng.extend_from_slice(&1u32.to_le_bytes());
+    ng.extend_from_slice(&20u32.to_le_bytes());
+    ng.extend_from_slice(&1u16.to_le_bytes());
+    ng.extend_from_slice(&0u16.to_le_bytes());
+    ng.extend_from_slice(&65535u32.to_le_bytes());
+    ng.extend_from_slice(&20u32.to_le_bytes());
+
+    // Ethernet (14) + IPv4 (20) + TCP (20) + MagicHome 4-byte payload (71 23 0F A3) = 58 bytes (padded to 60)
+    let app_payload = [0x71_u8, 0x23, 0x0F, 0xA3];
+    let mut eth = vec![0u8; 14];
+    eth[12] = 0x08;
+    eth[13] = 0x00; // IPv4
+    let ip_total = (20 + 20 + app_payload.len()) as u16;
+    let mut ip = vec![0u8; 20];
+    ip[0] = 0x45; // v4, IHL=5 (20 bytes)
+    ip[2..4].copy_from_slice(&ip_total.to_be_bytes());
+    ip[9] = 6; // TCP
+    let mut tcp = vec![0u8; 20];
+    tcp[0..2].copy_from_slice(&51234u16.to_be_bytes()); // src port
+    tcp[2..4].copy_from_slice(&5577u16.to_be_bytes()); // dst port (MagicHome)
+    tcp[12] = 0x50; // data offset = 5 (20 bytes)
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&eth);
+    frame.extend_from_slice(&ip);
+    frame.extend_from_slice(&tcp);
+    frame.extend_from_slice(&app_payload);
+
+    let pad_len = (4 - (frame.len() % 4)) % 4;
+    let epb_len = (32 + frame.len() + pad_len) as u32;
+    ng.extend_from_slice(&6u32.to_le_bytes()); // EPB
+    ng.extend_from_slice(&epb_len.to_le_bytes());
+    ng.extend_from_slice(&0u32.to_le_bytes()); // iface 0
+    ng.extend_from_slice(&0u32.to_le_bytes()); // ts high
+    ng.extend_from_slice(&12345u32.to_le_bytes()); // ts low
+    ng.extend_from_slice(&(frame.len() as u32).to_le_bytes()); // cap_len
+    ng.extend_from_slice(&(frame.len() as u32).to_le_bytes()); // orig_len
+    ng.extend_from_slice(&frame);
+    ng.resize(ng.len() + pad_len, 0);
+    ng.extend_from_slice(&epb_len.to_le_bytes());
+
+    let sess = parse_pcapng(&ng, None).expect("must parse PCAPNG Ethernet TCP");
+    assert_eq!(sess.packets.len(), 1);
+    assert_eq!(sess.packets[0].endpoint, "tcp:5577");
+    assert_eq!(sess.packets[0].payload, app_payload);
+
+    // Saleae Logic CSV byte-stream with inter-frame gap (>5ms)
+    let csv = "\
+Time [s],Channel,Value
+0.0010,TX,0x7E
+0.0012,TX,0x01
+0.0014,TX,0xFF
+0.0200,RX,0x7E
+0.0202,RX,0x91
+";
+    let csv_sess = parse_logic_csv(csv).expect("must parse Saleae Logic CSV");
+    assert_eq!(csv_sess.packets.len(), 2);
+    assert_eq!(csv_sess.packets[0].payload, vec![0x7E, 0x01, 0xFF]);
+    assert_eq!(csv_sess.packets[1].payload, vec![0x7E, 0x91]);
+}

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { Translations } from "../i18n/translations";
 import type { CommandSpec, FieldSpec, FieldValue, HwSpec, StreamEvent } from "../types";
 import { api } from "../lib/api";
+import type { ActiveBrowserDevice } from "../lib/webHardware";
+import { BidiText } from "../components/BidiText";
 import { LtrToken } from "../components/LtrToken";
 
 interface WireEntry {
@@ -15,6 +17,7 @@ interface LiveControllerViewProps {
   spec: HwSpec | null;
   specYaml: string;
   activeVirtualId?: string;
+  activeHardware: ActiveBrowserDevice | null;
   deviceState: Record<string, unknown>;
   streamEvents: StreamEvent[];
   wsConnected: boolean;
@@ -28,6 +31,7 @@ function defaultForField(f: FieldSpec): FieldValue {
   switch (f.kind.type) {
     case "u_int":
     case "int":
+    case "float32":
       return { kind: "float", value: f.ui_min ?? f.raw_min ?? 0 };
     case "bool":
     case "bit_flag":
@@ -38,6 +42,8 @@ function defaultForField(f: FieldSpec): FieldValue {
     }
     case "color_rgb":
       return { kind: "rgb", value: { r: 220, g: 92, b: 36 } };
+    case "ascii_string":
+      return { kind: "text", value: "CH01" };
     case "sequence_counter":
     case "length_field":
       return { kind: "u_int", value: 0 };
@@ -53,6 +59,7 @@ export function LiveControllerView({
   spec,
   specYaml,
   activeVirtualId,
+  activeHardware,
   deviceState,
   streamEvents,
   wsConnected,
@@ -105,6 +112,17 @@ export function LiveControllerView({
     setError(null);
     const values = formState[cmd.id] ?? {};
     try {
+      if (activeHardware && !activeVirtualId) {
+        const enc = await api.encodeControl(specYaml, cmd.id, values);
+        const rxBytes = await activeHardware.send(new Uint8Array(enc.tx_bytes), enc.endpoint);
+        const rxHex = rxBytes
+          ? Array.from(rxBytes)
+              .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
+              .join("")
+          : "—";
+        setWireLog((prev) => [{ cmdId: cmd.id, txHex: enc.tx_hex, rxHex }, ...prev.slice(0, 14)]);
+        return;
+      }
       const res = await api.sendControl(specYaml, cmd.id, values, activeVirtualId);
       setWireLog((prev) => [
         { cmdId: cmd.id, txHex: res.tx_hex, rxHex: res.rx_hex ?? "—" },
@@ -170,18 +188,37 @@ export function LiveControllerView({
                           </LtrToken>
                         </div>
 
-                        {(field.kind.type === "u_int" || field.kind.type === "int") && (
+                        {(field.kind.type === "u_int" ||
+                          field.kind.type === "int" ||
+                          field.kind.type === "float32") && (
                           <input
                             id={`${cmd.id}-${field.name}`}
                             type="range"
                             min={field.ui_min ?? field.raw_min ?? 0}
                             max={field.ui_max ?? field.raw_max ?? 255}
-                            step={1}
+                            step={field.kind.type === "float32" ? 0.25 : 1}
                             value={current.kind === "float" || current.kind === "u_int" || current.kind === "int" ? current.value : 0}
                             onChange={(e) =>
                               updateField(cmd.id, field.name, {
                                 kind: "float",
                                 value: Number(e.target.value),
+                              })
+                            }
+                          />
+                        )}
+
+                        {field.kind.type === "ascii_string" && (
+                          <input
+                            id={`${cmd.id}-${field.name}`}
+                            type="text"
+                            className="mono"
+                            dir="ltr"
+                            maxLength={field.kind.len}
+                            value={current.kind === "text" ? current.value : ""}
+                            onChange={(e) =>
+                              updateField(cmd.id, field.name, {
+                                kind: "text",
+                                value: e.target.value.slice(0, field.kind.type === "ascii_string" ? field.kind.len : 32),
                               })
                             }
                           />
@@ -275,7 +312,9 @@ export function LiveControllerView({
 
           <section className="panel">
             <div className="panel-header">
-              <h2 className="section-heading">{t.wireMonitorHeading}</h2>
+              <h2 className="section-heading">
+                <BidiText text={t.wireMonitorHeading} />
+              </h2>
             </div>
             {wireLog.length === 0 ? (
               <p className="section-note">—</p>
@@ -315,7 +354,9 @@ export function LiveControllerView({
         <div className="panel-header">
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <span className={`ws-dot ${wsConnected ? "live" : ""}`} aria-hidden="true" />
-            <h2 className="section-heading">{t.wsBusHeading}</h2>
+            <h2 className="section-heading">
+              <BidiText text={t.wsBusHeading} />
+            </h2>
           </div>
           {streamEvents.length > 0 && (
             <button type="button" className="btn" onClick={onClearStream}>

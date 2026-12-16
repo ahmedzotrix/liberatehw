@@ -1,8 +1,19 @@
 import React, { useRef, useState } from "react";
 import type { Translations } from "../i18n/translations";
-import type { HostDevicesResponse, InferenceReport, VirtualDeviceInfo } from "../types";
+import type {
+  CaptureSessionDto,
+  HostDevicesResponse,
+  InferenceReport,
+  VirtualDeviceInfo,
+} from "../types";
 import { api } from "../lib/api";
-import { probeWebBluetooth, probeWebUsb } from "../lib/webHardware";
+import {
+  connectWebBluetooth,
+  connectWebSerial,
+  connectWebUsb,
+  type ActiveBrowserDevice,
+} from "../lib/webHardware";
+import { BidiText } from "../components/BidiText";
 import { LtrToken } from "../components/LtrToken";
 import { UploadIcon } from "../components/Icons";
 
@@ -10,11 +21,14 @@ interface CaptureViewProps {
   t: Translations;
   virtualDevices: VirtualDeviceInfo[];
   hostDevices: HostDevicesResponse | null;
+  activeHardware: ActiveBrowserDevice | null;
+  onHardwareChange: (dev: ActiveBrowserDevice | null) => void;
   onCaptured: (
     deviceId: string | undefined,
     report: InferenceReport,
     specYaml: string,
-    deviceState: Record<string, unknown>
+    deviceState: Record<string, unknown>,
+    session?: CaptureSessionDto
   ) => void;
 }
 
@@ -22,11 +36,12 @@ export function CaptureView({
   t,
   virtualDevices,
   hostDevices,
+  activeHardware,
+  onHardwareChange,
   onCaptured,
 }: CaptureViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [hwStatus, setHwStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function handleVirtualCapture(deviceId: string) {
@@ -34,7 +49,7 @@ export function CaptureView({
     setError(null);
     try {
       const res = await api.captureVirtual(deviceId);
-      onCaptured(deviceId, res.report, res.spec_yaml, res.device_state);
+      onCaptured(deviceId, res.report, res.spec_yaml, res.device_state, res.session);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -57,7 +72,7 @@ export function CaptureView({
       const b64 = btoa(binary);
       const res = await api.importCapture(file.name, b64, "auto");
       if (res.report && res.spec_yaml) {
-        onCaptured(undefined, res.report, res.spec_yaml, {});
+        onCaptured(undefined, res.report, res.spec_yaml, {}, res.session);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -67,15 +82,28 @@ export function CaptureView({
     }
   }
 
-  async function handleBrowserProbe(kind: "ble" | "usb") {
+  async function handleBrowserConnect(kind: "ble" | "usb" | "serial") {
     setError(null);
-    setHwStatus(null);
     try {
-      const res = kind === "ble" ? await probeWebBluetooth() : await probeWebUsb();
-      setHwStatus(res.summary);
+      if (activeHardware) {
+        await activeHardware.disconnect();
+      }
+      const dev =
+        kind === "ble"
+          ? await connectWebBluetooth()
+          : kind === "usb"
+            ? await connectWebUsb()
+            : await connectWebSerial(115200);
+      onHardwareChange(dev);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+  }
+
+  async function handleDisconnect() {
+    if (!activeHardware) return;
+    await activeHardware.disconnect();
+    onHardwareChange(null);
   }
 
   return (
@@ -89,8 +117,12 @@ export function CaptureView({
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="section-heading">{t.simulatorsHeading}</h2>
-            <p className="section-note">{t.simulatorsNote}</p>
+            <h2 className="section-heading">
+              <BidiText text={t.simulatorsHeading} />
+            </h2>
+            <p className="section-note">
+              <BidiText text={t.simulatorsNote} />
+            </p>
           </div>
         </div>
         <div className="device-list-grid">
@@ -116,7 +148,7 @@ export function CaptureView({
                 </button>
               </div>
               <p className="device-row-desc">
-                {t.simulatorDescriptions[dev.id] ?? dev.description}
+                <BidiText text={t.simulatorDescriptions[dev.id] ?? dev.description} />
               </p>
               <div className="tag-row">
                 {dev.protocol_features.map((feat) => (
@@ -134,18 +166,22 @@ export function CaptureView({
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="section-heading">{t.importHeading}</h2>
-              <p className="section-note">{t.importNote}</p>
+              <h2 className="section-heading">
+                <BidiText text={t.importHeading} />
+              </h2>
+              <p className="section-note">
+                <BidiText text={t.importNote} />
+              </p>
             </div>
           </div>
           <div className="dropzone">
             <div>
-              <LtrToken mono>.pcap / btsnoop_hci.log / .hwcap / .jsonl</LtrToken>
+              <LtrToken mono>.pcapng / .pcap / btsnoop_hci.log / .csv / .hwcap</LtrToken>
             </div>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pcap,.log,.hwcap,.json,.jsonl"
+              accept=".pcapng,.pcap,.log,.csv,.hwcap,.json,.jsonl"
               onChange={handleFileSelect}
               style={{ display: "none" }}
               aria-label={t.chooseFile}
@@ -165,21 +201,38 @@ export function CaptureView({
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="section-heading">{t.webHardwareHeading}</h2>
-              <p className="section-note">{t.webHardwareNote}</p>
+              <h2 className="section-heading">
+                <BidiText text={t.webHardwareHeading} />
+              </h2>
+              <p className="section-note">
+                <BidiText text={t.webHardwareNote} />
+              </p>
             </div>
           </div>
           <div className="segmented">
-            <button type="button" className="btn" onClick={() => handleBrowserProbe("ble")}>
-              {t.connectWebBle}
+            <button type="button" className="btn" onClick={() => void handleBrowserConnect("ble")}>
+              <BidiText text={t.connectWebBle} />
             </button>
-            <button type="button" className="btn" onClick={() => handleBrowserProbe("usb")}>
-              {t.connectWebUsb}
+            <button type="button" className="btn" onClick={() => void handleBrowserConnect("usb")}>
+              <BidiText text={t.connectWebUsb} />
             </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleBrowserConnect("serial")}
+            >
+              <BidiText text={t.connectWebSerial} />
+            </button>
+            {activeHardware && (
+              <button type="button" className="btn btn-danger" onClick={() => void handleDisconnect()}>
+                {t.disconnectHw}
+              </button>
+            )}
           </div>
-          {hwStatus && (
+          {activeHardware && (
             <p className="section-note" style={{ marginTop: "0.75rem" }}>
-              <LtrToken mono>{hwStatus}</LtrToken>
+              <span className="status-tag verified">{t.hwConnectedLabel}</span>{" "}
+              <LtrToken mono>{activeHardware.summary}</LtrToken>
             </p>
           )}
         </section>

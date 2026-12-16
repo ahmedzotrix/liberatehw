@@ -215,6 +215,46 @@ fn infer_telemetry_metric(
     }
 
     let bit_bytes: HashSet<usize> = claimed_bits.iter().map(|(c, _)| *c).collect();
+    let var_set: HashSet<usize> = variable_cols.iter().copied().collect();
+
+    // Check 4-byte IEEE-754 Float32 spans (LE and BE) first for exact floating-point telemetry.
+    if frame_len >= 4 {
+        for col in 0..=frame_len - 4 {
+            if (col..col + 4).any(|c| claimed.contains(&c) || bit_bytes.contains(&c)) {
+                continue;
+            }
+            if !(col..col + 4).any(|c| var_set.contains(&c)) {
+                continue;
+            }
+            for endian in [Endianness::Little, Endianness::Big] {
+                let exact_f32 = samples.iter().all(|(target, pkt)| {
+                    let arr = [pkt[col], pkt[col + 1], pkt[col + 2], pkt[col + 3]];
+                    let val = match endian {
+                        Endianness::Little => f32::from_le_bytes(arr),
+                        Endianness::Big => f32::from_be_bytes(arr),
+                    };
+                    val.is_finite()
+                        && (f64::from(val) - *target).abs() <= 1e-3 * target.abs().max(1.0)
+                });
+                if exact_f32 {
+                    return Some(FieldSpec {
+                        name: slugify(key),
+                        label: title_case(key),
+                        offset: col,
+                        kind: FieldKind::Float32 { endian },
+                        raw_min: None,
+                        raw_max: None,
+                        ui_min: None,
+                        ui_max: None,
+                        unit: None,
+                        scale: None,
+                        value_offset: None,
+                        default_value: None,
+                    });
+                }
+            }
+        }
+    }
 
     // Check 1-byte unsigned linear match: ui = scale * raw + offset
     let mut best_u8: Option<(usize, f64, f64, f64)> = None;
@@ -233,7 +273,6 @@ fn infer_telemetry_metric(
     }
 
     // Check 2-byte adjacent pairs (LE and BE)
-    let var_set: HashSet<usize> = variable_cols.iter().copied().collect();
     let mut best_u16: Option<(usize, Endianness, f64, f64, f64)> = None;
     for col in 0..frame_len.saturating_sub(1) {
         if claimed.contains(&col)

@@ -204,6 +204,10 @@ impl VirtualDevice for SpecTwinRuntime {
                         liberatehw_spec::FieldKind::ColorRgb => {
                             FieldValue::Rgb { r: 0, g: 0, b: 0 }
                         }
+                        liberatehw_spec::FieldKind::Float32 { .. } => FieldValue::Float(0.0),
+                        liberatehw_spec::FieldKind::AsciiString { .. } => {
+                            FieldValue::Text(String::new())
+                        }
                     };
                     vals.insert(field.name.clone(), fallback);
                 }

@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use liberatehw_capture::{
-    ActionValue, CaptureSession, CapturedPacket, Direction, EntropyReport, analyze_entropy,
+    ActionLabel, ActionValue, CaptureSession, CapturedPacket, Direction, EntropyReport,
+    analyze_entropy,
 };
 use liberatehw_checksum::{ChecksumCandidate, Confidence, Endianness, solve_checksum, verify};
 use liberatehw_spec::{
@@ -87,6 +88,22 @@ pub struct InferenceReport {
     pub hypotheses: Vec<FieldHypothesis>,
     pub overall_reencode_ratio: f64,
     pub warnings: Vec<String>,
+}
+
+/// Applies manual user action labels (by packet `seq`) onto an unlabeled capture session
+/// (e.g. imported from `.pcapng`, `.pcap`, `btsnoop`, or `.csv`) before running inference.
+#[must_use]
+pub fn apply_packet_annotations(
+    session: &CaptureSession,
+    annotations: &BTreeMap<usize, ActionLabel>,
+) -> CaptureSession {
+    let mut cloned = session.clone();
+    for pkt in &mut cloned.packets {
+        if let Some(label) = annotations.get(&pkt.seq) {
+            pkt.action = Some(label.clone());
+        }
+    }
+    cloned
 }
 
 /// Infers a complete, validated [`HwSpec`] from a captured hardware session.
@@ -296,6 +313,14 @@ pub fn infer_protocol(session: &CaptureSession) -> Result<InferenceReport, Infer
                 rationale: inf.rationale,
             });
             field_specs.push(inf.spec);
+        }
+
+        // Any byte occupied by a mutable field (e.g. low mantissa bytes of Float32 or zero-padded ASCII)
+        // must never remain locked in constant_mask.
+        for &b in field_by_byte.keys() {
+            if let Some(slot) = constant_mask.get_mut(b) {
+                *slot = false;
+            }
         }
 
         // Build template frame from first packet (constant bytes preserved, variable bytes initialized).
@@ -545,6 +570,7 @@ fn verify_cluster_reencode(cmd: &CommandSpec, packets: &[&CapturedPacket]) -> (u
                 g: *g,
                 b: *b,
             }),
+            ActionValue::Text(s) => Some(FieldValue::Text(s.clone())),
             ActionValue::Init | ActionValue::Telemetry(_) => None,
         };
         if let Some(val) = mapped_val {

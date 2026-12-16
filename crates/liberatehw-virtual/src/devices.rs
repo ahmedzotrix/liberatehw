@@ -21,7 +21,7 @@ pub struct VirtualDeviceInfo {
     pub protocol_features: Vec<String>,
 }
 
-/// Returns metadata for all 4 built-in simulated proprietary devices.
+/// Returns metadata for all 6 built-in simulated proprietary devices.
 #[must_use]
 pub fn builtin_device_catalog() -> Vec<VirtualDeviceInfo> {
     vec![
@@ -93,6 +93,20 @@ pub fn builtin_device_catalog() -> Vec<VirtualDeviceInfo> {
                 "CRC-8/MAXIM-DOW".into(),
             ],
         },
+        VirtualDeviceInfo {
+            id: "voltpulse-uart".to_string(),
+            name: "VoltPulse UART Bench Power Meter".to_string(),
+            vendor: "VoltPulse Instruments".to_string(),
+            transport: TransportKind::SerialUart,
+            description: "Serial/UART bench power analyzer with IEEE-754 Float32 (LE) voltage limits, 4-byte ASCII channel tags, Float32 live power telemetry, and CRC-16/XMODEM.".to_string(),
+            protocol_features: vec![
+                "Serial / UART Framing".into(),
+                "IEEE-754 Float32 (LE)".into(),
+                "Fixed-Width ASCII Tag".into(),
+                "Float32 RX Telemetry".into(),
+                "CRC-16/XMODEM (BE)".into(),
+            ],
+        },
     ]
 }
 
@@ -105,6 +119,7 @@ pub fn create_builtin_device(id: &str) -> Option<Box<dyn VirtualDevice>> {
         "aurascale-ble" => Some(Box::new(AuraScaleSensor::new())),
         "breezenet-ac" => Some(Box::new(BreezeNetSmartAc::new())),
         "novaring-tlv" => Some(Box::new(NovaRingSmartSensor::new())),
+        "voltpulse-uart" => Some(Box::new(VoltPulsePowerMeter::new())),
         _ => None,
     }
 }
@@ -1120,6 +1135,201 @@ impl VirtualDevice for NovaRingSmartSensor {
                 frame,
                 Some(ActionLabel {
                     action_id: "biometric_vitals".into(),
+                    value: ActionValue::Telemetry(map),
+                }),
+            );
+            ts += 100_000;
+        }
+
+        session
+    }
+}
+
+// ============================================================================
+// Device 6: VoltPulse UART Bench Power Meter (Float32 LE + AsciiString + CRC-16/XMODEM)
+// ============================================================================
+
+pub struct VoltPulsePowerMeter {
+    pub voltage_limit_v: f32,
+    pub channel_label: String,
+    pub live_voltage_v: f32,
+    pub live_current_a: f32,
+    tick: usize,
+    crc16: ChecksumAlgorithm,
+}
+
+impl Default for VoltPulsePowerMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VoltPulsePowerMeter {
+    #[must_use]
+    pub fn new() -> Self {
+        let xmodem = crc16_catalog()
+            .into_iter()
+            .find(|p| p.name == "CRC-16/XMODEM")
+            .map(ChecksumAlgorithm::Crc16)
+            .unwrap_or(ChecksumAlgorithm::Sum16);
+        Self {
+            voltage_limit_v: 12.0,
+            channel_label: "CH01".to_string(),
+            live_voltage_v: 11.95,
+            live_current_a: 1.42,
+            tick: 0,
+            crc16: xmodem,
+        }
+    }
+
+    fn build_cmd(&self, opcode: u8, body: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::with_capacity(4 + body.len());
+        frame.push(0x7E);
+        frame.push(opcode);
+        frame.extend_from_slice(body);
+        let chk = compute(&self.crc16, &frame, Endianness::Big);
+        frame.extend_from_slice(&chk);
+        frame
+    }
+
+    fn encode_power_rx(&self, voltage_v: f32, current_a: f32) -> Vec<u8> {
+        let mut frame = vec![0x7E, 0x80];
+        frame.extend_from_slice(&voltage_v.to_le_bytes());
+        frame.extend_from_slice(&current_a.to_le_bytes());
+        let chk = compute(&self.crc16, &frame, Endianness::Big);
+        frame.extend_from_slice(&chk);
+        frame
+    }
+}
+
+impl VirtualDevice for VoltPulsePowerMeter {
+    fn id(&self) -> &str {
+        "voltpulse-uart"
+    }
+
+    fn name(&self) -> &str {
+        "VoltPulse UART Bench Power Meter"
+    }
+
+    fn description(&self) -> &str {
+        "Serial/UART bench power analyzer using IEEE-754 Float32 (LE), 4-byte ASCII tags, and CRC-16/XMODEM."
+    }
+
+    fn transport(&self) -> TransportKind {
+        TransportKind::SerialUart
+    }
+
+    fn handle_tx(&mut self, _endpoint: &str, payload: &[u8]) -> Option<Vec<u8>> {
+        if payload.len() != 8 || payload[0] != 0x7E {
+            return Some(vec![0x7E, 0xFF, 0x01]);
+        }
+        if !verify(&self.crc16, &payload[..6], Endianness::Big, &payload[6..]).unwrap_or(false) {
+            return Some(vec![0x7E, 0xFF, 0x02]);
+        }
+        match payload[1] {
+            0x01 => {
+                let v = f32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]);
+                if v.is_finite() {
+                    self.voltage_limit_v = v;
+                    self.live_voltage_v = (v * 0.99).clamp(0.0, 30.0);
+                    Some(vec![0x7E, 0x91, 0x00])
+                } else {
+                    Some(vec![0x7E, 0xFF, 0x03])
+                }
+            }
+            0x02 => {
+                let text = String::from_utf8_lossy(&payload[2..6])
+                    .trim_end_matches('\0')
+                    .to_string();
+                self.channel_label = text;
+                Some(vec![0x7E, 0x92, 0x00])
+            }
+            _ => Some(vec![0x7E, 0xFF, 0x04]),
+        }
+    }
+
+    fn emit_telemetry(&mut self) -> Vec<CapturedPacket> {
+        self.tick += 1;
+        let payload = self.encode_power_rx(self.live_voltage_v, self.live_current_a);
+        vec![CapturedPacket {
+            seq: self.tick,
+            timestamp_us: self.tick as u64 * 250_000,
+            direction: Direction::DeviceToHost,
+            endpoint: "uart:115200".to_string(),
+            payload,
+            action: None,
+        }]
+    }
+
+    fn state_snapshot(&self) -> serde_json::Value {
+        json!({
+            "voltage_limit_v": self.voltage_limit_v,
+            "channel_label": self.channel_label,
+            "live_voltage_v": self.live_voltage_v,
+            "live_current_a": self.live_current_a
+        })
+    }
+
+    fn run_vendor_guided_capture(&mut self) -> CaptureSession {
+        let ep = "uart:115200";
+        let mut session = CaptureSession::new("cap-voltpulse", self.name(), self.transport());
+        session.device_hint = Some("VP-240 UART".to_string());
+        let mut ts = 1000u64;
+
+        let mut step = |dev: &mut Self, pkt: Vec<u8>, label: ActionLabel| {
+            let rx = dev.handle_tx(ep, &pkt);
+            session.push_packet(ts, Direction::HostToDevice, ep, pkt, Some(label));
+            ts += 20_000;
+            if let Some(reply) = rx {
+                session.push_packet(ts, Direction::DeviceToHost, ep, reply, None);
+                ts += 20_000;
+            }
+        };
+
+        // Float32 LE voltage limit sweep (5.0V .. 24.0V)
+        for v in [5.0_f32, 12.25, 18.5, 24.0] {
+            let pkt = self.build_cmd(0x01, &v.to_le_bytes());
+            step(
+                self,
+                pkt,
+                ActionLabel {
+                    action_id: "voltage_limit_v".into(),
+                    value: ActionValue::Slider(f64::from(v)),
+                },
+            );
+        }
+
+        // Fixed 4-byte ASCII channel label sweep
+        for label in ["CH01", "LOAD", "BAT2", "TEST"] {
+            let pkt = self.build_cmd(0x02, label.as_bytes());
+            step(
+                self,
+                pkt,
+                ActionLabel {
+                    action_id: "channel_label".into(),
+                    value: ActionValue::Text(label.to_string()),
+                },
+            );
+        }
+
+        // Float32 LE RX power telemetry sweep
+        for (v, a) in [
+            (4.98_f32, 0.45_f32),
+            (12.10, 1.25),
+            (18.40, 2.15),
+            (23.85, 3.05),
+        ] {
+            let frame = self.encode_power_rx(v, a);
+            let mut map = BTreeMap::new();
+            map.insert("voltage_v".to_string(), f64::from(v));
+            map.insert("current_a".to_string(), f64::from(a));
+            session.push_packet(
+                ts,
+                Direction::DeviceToHost,
+                ep,
+                frame,
+                Some(ActionLabel {
+                    action_id: "power_telemetry".into(),
                     value: ActionValue::Telemetry(map),
                 }),
             );

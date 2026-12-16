@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 pub use chaos::ChaosProfile;
 pub use devices::{
     AuraScaleSensor, BreezeNetSmartAc, KryptonPadKeyboard, LuminaGlowLamp, NovaRingSmartSensor,
-    VirtualDeviceInfo, builtin_device_catalog, create_builtin_device,
+    VirtualDeviceInfo, VoltPulsePowerMeter, builtin_device_catalog, create_builtin_device,
 };
 pub use twin::{SpecTwinRuntime, TwinServerHandle, spawn_tcp_twin, spawn_udp_twin};
 pub use usbip::spawn_usbip_twin;

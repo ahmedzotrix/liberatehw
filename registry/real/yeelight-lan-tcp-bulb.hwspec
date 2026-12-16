@@ -1,0 +1,73 @@
+schema_version: "1.0"
+device:
+  id: yeelight-lan-tcp-bulb
+  name: Smart LAN TCP Tunable White & RGB Bulb
+  vendor: Generic LAN Lighting
+  model: YLDP-LAN-TCP
+  category: lighting
+  description: Local TCP smart bulb control frames with power, brightness, and u16 big-endian color temperature (2700..6500 K) protected by Sum-8
+  transport: lan_tcp
+  fingerprint:
+    default_port: 55443
+handshake: []
+commands:
+  - id: set_power
+    name: Set Bulb Power
+    endpoint: "tcp:55443"
+    frame_len: 5
+    template_hex: "CC 01 01 01 CF"
+    constant_mask: [true, true, true, false, false]
+    fields:
+      - name: power
+        label: Power
+        offset: 3
+        kind:
+          type: bool
+          true_value: 1
+          false_value: 0
+        default_value:
+          kind: bool
+          value: true
+    checksum:
+      algorithm:
+        kind: sum8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+  - id: set_color_temp
+    name: Set Color Temperature
+    endpoint: "tcp:55443"
+    frame_len: 6
+    template_hex: "CC 02 0F A0 00 7D"
+    constant_mask: [true, true, false, false, true, false]
+    fields:
+      - name: kelvin
+        label: Color Temp
+        offset: 2
+        kind:
+          type: u_int
+          bytes: 2
+          endian: big
+        raw_min: 2700
+        raw_max: 6500
+        ui_min: 2700.0
+        ui_max: 6500.0
+        unit: "K"
+        default_value:
+          kind: float
+          value: 4000.0
+    checksum:
+      algorithm:
+        kind: sum8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

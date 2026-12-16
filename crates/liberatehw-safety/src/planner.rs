@@ -97,6 +97,14 @@ fn baseline_defaults(cmd: &CommandSpec) -> BTreeMap<String, FieldValue> {
                 g: 128,
                 b: 192,
             },
+            FieldKind::Float32 { .. } => {
+                if let (Some(lo), Some(hi)) = (field.ui_min, field.ui_max) {
+                    FieldValue::Float((lo + hi) * 0.5)
+                } else {
+                    FieldValue::Float(0.0)
+                }
+            }
+            FieldKind::AsciiString { .. } => FieldValue::Text("TEST".to_string()),
             FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. } => continue,
         };
         map.insert(field.name.clone(), fallback);
@@ -156,6 +164,26 @@ fn build_interpolated_variants(
                     let mut m = base.clone();
                     m.insert(field.name.clone(), FieldValue::Enum(key.clone()));
                     variants.push((format!("{} -> {} = {key}", cmd.id, field.name), m));
+                }
+            }
+            FieldKind::Float32 { .. } => {
+                if let (Some(lo), Some(hi)) = (field.ui_min, field.ui_max) {
+                    for frac in [0.33, 0.66] {
+                        let v = ((lo + (hi - lo) * frac) * 100.0).round() / 100.0;
+                        let mut m = base.clone();
+                        m.insert(field.name.clone(), FieldValue::Float(v));
+                        variants.push((format!("{} -> {} = {v:.2}", cmd.id, field.name), m));
+                    }
+                }
+            }
+            FieldKind::AsciiString { .. } => {
+                if let Some(def) = base.get(&field.name).cloned() {
+                    let mut m = base.clone();
+                    m.insert(field.name.clone(), def);
+                    variants.push((
+                        format!("{} -> {} (observed safe text)", cmd.id, field.name),
+                        m,
+                    ));
                 }
             }
             FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. } => {}

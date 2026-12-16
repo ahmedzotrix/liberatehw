@@ -1,0 +1,119 @@
+schema_version: "1.0"
+device:
+  id: sony-visca-ptz-camera
+  name: Sony VISCA Broadcast PTZ Camera
+  vendor: Sony / PTZOptics (VISCA)
+  model: VISCA-RS232-IP
+  category: generic
+  description: Standard 0x81..0xFF VISCA serial/IP camera control frames for power, optical zoom, and motorized pan/tilt drive
+  transport: serial_uart
+  fingerprint:
+    baud_rate: 9600
+    default_port: 52381
+handshake: []
+commands:
+  - id: set_power
+    name: Set Camera Power
+    endpoint: "uart:9600"
+    frame_len: 6
+    template_hex: "81 01 04 00 02 FF"
+    constant_mask: [true, true, true, true, false, true]
+    fields:
+      - name: power
+        label: Camera Power
+        offset: 4
+        kind:
+          type: bool
+          true_value: 2
+          false_value: 3
+        default_value:
+          kind: bool
+          value: true
+    expected_ack_prefix_hex: "90 41"
+  - id: set_zoom
+    name: Set Optical Zoom Drive
+    endpoint: "uart:9600"
+    frame_len: 6
+    template_hex: "81 01 04 07 00 FF"
+    constant_mask: [true, true, true, true, false, true]
+    fields:
+      - name: zoom_mode
+        label: Zoom Action
+        offset: 4
+        kind:
+          type: enum
+          variants:
+            stop: 0
+            tele_std: 2
+            wide_std: 3
+            tele_fast: 39
+            wide_fast: 55
+        default_value:
+          kind: enum
+          value: stop
+    expected_ack_prefix_hex: "90 41"
+  - id: pan_tilt_drive
+    name: Pan / Tilt Drive
+    endpoint: "uart:9600"
+    frame_len: 9
+    template_hex: "81 01 06 01 08 08 03 03 FF"
+    constant_mask: [true, true, true, true, false, false, false, false, true]
+    fields:
+      - name: pan_speed
+        label: Pan Speed
+        offset: 4
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 1
+        raw_max: 24
+        ui_min: 1.0
+        ui_max: 24.0
+        default_value:
+          kind: float
+          value: 8.0
+      - name: tilt_speed
+        label: Tilt Speed
+        offset: 5
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 1
+        raw_max: 20
+        ui_min: 1.0
+        ui_max: 20.0
+        default_value:
+          kind: float
+          value: 8.0
+      - name: pan_dir
+        label: Pan Direction
+        offset: 6
+        kind:
+          type: enum
+          variants:
+            left: 1
+            right: 2
+            stop: 3
+        default_value:
+          kind: enum
+          value: stop
+      - name: tilt_dir
+        label: Tilt Direction
+        offset: 7
+        kind:
+          type: enum
+          variants:
+            up: 1
+            down: 2
+            stop: 3
+        default_value:
+          kind: enum
+          value: stop
+    expected_ack_prefix_hex: "90 41"
+telemetry: []
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 200
+  forbidden_prefixes_hex: []

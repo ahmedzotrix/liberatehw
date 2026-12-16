@@ -290,7 +290,7 @@ fn validate_field_value_bounds(
     val: &FieldValue,
 ) -> Result<(), SafetyViolation> {
     match &field.kind {
-        FieldKind::UInt { .. } | FieldKind::Int { .. } => {
+        FieldKind::UInt { .. } | FieldKind::Int { .. } | FieldKind::Float32 { .. } => {
             let numeric = match val {
                 FieldValue::Float(v) => {
                     if !v.is_finite() {
@@ -391,6 +391,23 @@ fn validate_field_value_bounds(
                 });
             }
         }
+        FieldKind::AsciiString { len } => match val {
+            FieldValue::Text(s) => {
+                if s.len() > *len
+                    || s.bytes()
+                        .any(|b| !b.is_ascii() || (b < 0x20 && b != b'\t') || b == 0x7F)
+                {
+                    return Err(SafetyViolation::InvalidFieldValue {
+                        field: field.name.clone(),
+                    });
+                }
+            }
+            _ => {
+                return Err(SafetyViolation::InvalidFieldValue {
+                    field: field.name.clone(),
+                });
+            }
+        },
         FieldKind::SequenceCounter { .. } | FieldKind::LengthField { .. } => {}
     }
     Ok(())

@@ -11,14 +11,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
-use liberatehw_capture::{CaptureSession, analyze_entropy};
+use liberatehw_capture::{ActionLabel, CaptureSession, analyze_entropy};
 use liberatehw_codegen::sanitize::to_snake_ident;
 use liberatehw_codegen::{CodegenTarget, compile_spec};
-use liberatehw_infer::{InferError, infer_protocol};
+use liberatehw_infer::{InferError, apply_packet_annotations, infer_protocol};
 use liberatehw_registry::Registry;
 use liberatehw_safety::{ActiveVerifier, SafetyGuard, SafetyPolicy};
 use liberatehw_spec::validate::decode_clean_hex;
-use liberatehw_spec::{FieldValue, HwSpec, decode_telemetry, encode_command};
+use liberatehw_spec::{
+    FieldValue, HwSpec, decode_any_frame, decode_telemetry, diff_specs, encode_command,
+};
 use liberatehw_transport::{
     LanUdpAdapter, detect_capture_capabilities, list_serial_ports, list_usb_devices,
 };
@@ -40,6 +42,8 @@ struct StudioAssets;
 
 /// Maximum base64 capture upload payload (16 MiB).
 const MAX_CAPTURE_IMPORT_BODY: usize = 16 * 1024 * 1024;
+/// Maximum YAML/decode/diff API request body (256 KiB).
+const MAX_YAML_API_BODY: usize = 256 * 1024;
 /// Maximum concurrent WebSocket subscribers.
 const MAX_WS_CLIENTS: usize = 32;
 
@@ -114,14 +118,32 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/devices/virtual", get(api_virtual_devices))
         .route("/api/devices/host", get(api_host_devices))
         .route("/api/registry", get(api_registry))
+        .route("/api/registry/match", get(api_registry_match))
         .route("/api/capture/virtual", post(api_capture_virtual))
         .route(
             "/api/capture/import",
             post(api_capture_import).layer(DefaultBodyLimit::max(MAX_CAPTURE_IMPORT_BODY)),
         )
+        .route("/api/capture/annotate", post(api_capture_annotate))
         .route("/api/infer", post(api_infer))
+        .route(
+            "/api/spec/validate",
+            post(api_spec_validate).layer(DefaultBodyLimit::max(MAX_YAML_API_BODY)),
+        )
+        .route(
+            "/api/decode",
+            post(api_decode).layer(DefaultBodyLimit::max(MAX_YAML_API_BODY)),
+        )
+        .route(
+            "/api/diff",
+            post(api_diff).layer(DefaultBodyLimit::max(MAX_YAML_API_BODY)),
+        )
         .route("/api/verify", post(api_verify))
         .route("/api/control/send", post(api_control_send))
+        .route(
+            "/api/control/encode",
+            post(api_control_encode).layer(DefaultBodyLimit::max(MAX_YAML_API_BODY)),
+        )
         .route("/api/compile", post(api_compile))
         .route("/api/compile/zip", post(api_compile_zip))
         .route("/api/twin/status", get(api_twin_status))
@@ -359,7 +381,24 @@ async fn api_capture_import(Json(req): Json<ImportCaptureRequest>) -> impl IntoR
     }
 }
 
+fn check_session_limits(session: &CaptureSession) -> Result<(), &'static str> {
+    if session.packets.len() > liberatehw_capture::pcap_usb::MAX_CAPTURE_PACKETS {
+        return Err("capture session exceeds maximum allowed packet count");
+    }
+    if session
+        .packets
+        .iter()
+        .any(|p| p.payload.len() > liberatehw_capture::pcap_usb::MAX_PACKET_BYTES)
+    {
+        return Err("capture session contains packet exceeding maximum allowed size");
+    }
+    Ok(())
+}
+
 async fn api_infer(Json(session): Json<CaptureSession>) -> impl IntoResponse {
+    if let Err(msg) = check_session_limits(&session) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+    }
     let result = tokio::task::spawn_blocking(move || infer_protocol(&session)).await;
     match result {
         Ok(Ok(report)) => {
@@ -973,4 +1012,299 @@ async fn serve_embedded_ui(uri: Uri) -> impl IntoResponse {
     }
 
     (StatusCode::NOT_FOUND, "Studio assets missing").into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct SpecValidateRequest {
+    spec_yaml: String,
+}
+
+async fn api_spec_validate(Json(req): Json<SpecValidateRequest>) -> impl IntoResponse {
+    let res = tokio::task::spawn_blocking(move || {
+        let parsed = HwSpec::from_yaml_validated(&req.spec_yaml);
+        (parsed, req.spec_yaml)
+    })
+    .await;
+
+    let Ok((parsed, raw_yaml)) = res else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "valid": false, "error": "validation worker failed" })),
+        )
+            .into_response();
+    };
+
+    match parsed {
+        Ok(spec) => {
+            let canonical_yaml = spec.to_yaml().unwrap_or(raw_yaml);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "valid": true,
+                    "spec": spec,
+                    "spec_yaml": canonical_yaml
+                })),
+            )
+                .into_response()
+        }
+        Err(liberatehw_spec::SpecError::Validation(errs)) => {
+            let messages: Vec<String> = errs.iter().map(ToString::to_string).collect();
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "valid": false,
+                    "error": messages.join("; "),
+                    "errors": messages
+                })),
+            )
+                .into_response()
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "valid": false,
+                "error": e.to_string(),
+                "errors": [e.to_string()]
+            })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DecodeFrameRequest {
+    spec_yaml: String,
+    hex: String,
+}
+
+async fn api_decode(Json(req): Json<DecodeFrameRequest>) -> impl IntoResponse {
+    let Some(raw) = decode_clean_hex(&req.hex) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid hex payload" })),
+        )
+            .into_response();
+    };
+    if raw.is_empty() || raw.len() > liberatehw_spec::validate::MAX_FRAME_LEN {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "frame length out of allowed bounds" })),
+        )
+            .into_response();
+    }
+
+    let raw_len = raw.len();
+    let res = tokio::task::spawn_blocking(move || {
+        let spec = HwSpec::from_yaml_validated(&req.spec_yaml)?;
+        let decoded = decode_any_frame(&spec, &raw);
+        Ok::<_, liberatehw_spec::SpecError>((spec.device.id, decoded))
+    })
+    .await;
+
+    match res {
+        Ok(Ok((_, Some(decoded)))) => {
+            (StatusCode::OK, Json(json!({ "decoded": decoded }))).into_response()
+        }
+        Ok(Ok((dev_id, None))) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "error": format!(
+                    "frame ({raw_len} B) did not match any command or telemetry pattern in '{dev_id}'"
+                )
+            })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "decode worker failed" })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DiffSpecRequest {
+    old_yaml: String,
+    new_yaml: String,
+}
+
+async fn api_diff(Json(req): Json<DiffSpecRequest>) -> impl IntoResponse {
+    let res = tokio::task::spawn_blocking(move || {
+        let old = HwSpec::from_yaml_validated(&req.old_yaml)
+            .map_err(|e| format!("old_yaml invalid: {e}"))?;
+        let new = HwSpec::from_yaml_validated(&req.new_yaml)
+            .map_err(|e| format!("new_yaml invalid: {e}"))?;
+        let diff = diff_specs(&old, &new);
+        let summary = diff.format_summary();
+        Ok::<_, String>((diff, summary))
+    })
+    .await;
+
+    match res {
+        Ok(Ok((diff, summary))) => (
+            StatusCode::OK,
+            Json(json!({ "diff": diff, "summary": summary })),
+        )
+            .into_response(),
+        Ok(Err(msg)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "diff worker failed" })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AnnotateCaptureRequest {
+    session: CaptureSession,
+    annotations: BTreeMap<usize, ActionLabel>,
+}
+
+async fn api_capture_annotate(Json(req): Json<AnnotateCaptureRequest>) -> impl IntoResponse {
+    if let Err(msg) = check_session_limits(&req.session) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+    }
+    let inferred = tokio::task::spawn_blocking(move || {
+        let annotated = apply_packet_annotations(&req.session, &req.annotations);
+        let result = infer_protocol(&annotated);
+        (annotated, result)
+    })
+    .await;
+    match inferred {
+        Ok((annotated, Ok(report))) => {
+            let spec_yaml = report.spec.to_yaml().unwrap_or_default();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "session": annotated,
+                    "report": report,
+                    "spec_yaml": spec_yaml
+                })),
+            )
+                .into_response()
+        }
+        Ok((annotated, Err(e))) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "error": e.to_string(), "session": annotated })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "annotation inference worker failed" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_registry_match(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let dir = state.registry_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let reg = Registry::load_dir(&dir)?;
+        let usb = list_usb_devices().unwrap_or_default();
+        let mut matches = Vec::new();
+        for dev in usb {
+            for entry in reg.match_usb(dev.vendor_id, dev.product_id) {
+                let mut clean = entry.clone();
+                clean.source_path = None;
+                matches.push(json!({
+                    "vendor_id": dev.vendor_id,
+                    "product_id": dev.product_id,
+                    "product": dev.product,
+                    "entry": clean
+                }));
+            }
+        }
+        Ok::<_, anyhow::Error>(matches)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(matches)) => (StatusCode::OK, Json(json!({ "matches": matches }))).into_response(),
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "failed to scan host devices against registry" })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ControlEncodeRequest {
+    spec_yaml: String,
+    command_id: String,
+    values: BTreeMap<String, FieldValue>,
+    #[serde(default)]
+    seq: Option<u64>,
+}
+
+async fn api_control_encode(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ControlEncodeRequest>,
+) -> impl IntoResponse {
+    let work = tokio::task::spawn_blocking(move || {
+        let spec = HwSpec::from_yaml_validated(&req.spec_yaml)
+            .map_err(|e| (StatusCode::BAD_REQUEST, None, e.to_string()))?;
+        let Some(cmd) = spec.command(&req.command_id) else {
+            return Err((
+                StatusCode::NOT_FOUND,
+                None,
+                format!("unknown command '{}'", req.command_id),
+            ));
+        };
+        let tx_bytes = encode_command(&spec, &req.command_id, &req.values, req.seq)
+            .map_err(|e| (StatusCode::BAD_REQUEST, None, e.to_string()))?;
+        let policy = SafetyPolicy::try_from_spec(&spec).map_err(|e| {
+            (
+                StatusCode::FORBIDDEN,
+                Some("safety_violation"),
+                e.to_string(),
+            )
+        })?;
+        let guard = SafetyGuard::new(policy);
+        if let Err(violation) = guard.validate_probe(cmd, &req.values, &tx_bytes) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                Some("safety_violation"),
+                violation.to_string(),
+            ));
+        }
+        let endpoint = cmd.endpoint.clone();
+        Ok((spec.device.id, endpoint, req.command_id, tx_bytes))
+    })
+    .await;
+
+    let (device_id, endpoint, command_id, tx_bytes) = match work {
+        Ok(Ok(tuple)) => tuple,
+        Ok(Err((code, Some(err_code), msg))) => {
+            return (code, Json(json!({ "error_code": err_code, "error": msg }))).into_response();
+        }
+        Ok(Err((code, None, msg))) => {
+            return (code, Json(json!({ "error": msg }))).into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "control encode worker failed" })),
+            )
+                .into_response();
+        }
+    };
+
+    let tx_hex = hex::encode_upper(&tx_bytes);
+    state.emit_event("webhw", &device_id, "HostToDevice", &tx_hex, &command_id);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "endpoint": endpoint,
+            "tx_hex": tx_hex,
+            "tx_bytes": tx_bytes
+        })),
+    )
+        .into_response()
 }

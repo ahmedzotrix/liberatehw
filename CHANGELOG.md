@@ -4,33 +4,34 @@ All notable changes to **LiberateHW** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-16
+
+### Added
+- **Modern Capture Format Support & Live Proxy (`liberatehw-capture`, `liberatehw-cli`):**
+  - Pure-Rust **Wireshark `.pcapng`** parser (`SHB`, `IDB`, `EPB`, `SPB`) supporting `USBPcap`, Linux `usbmon`, Ethernet **UDP**, and Ethernet **TCP** (also added Ethernet TCP extraction to legacy `.pcap`).
+  - Pure-Rust **Saleae Logic 2 / PulseView `.csv`** parser with automatic inter-byte frame coalescing (`> 5 ms` gap) for UART/SPI analyzer exports.
+  - **`liberatehw capture`** live transparent LAN **UDP / TCP MITM proxy** forwarding traffic bidirectionally and recording timestamped `.hwcap` sessions.
+- **Deep Protocol Inference & Algebraic Custom CRC Discovery (`liberatehw-checksum`, `liberatehw-spec`, `liberatehw-infer`, `liberatehw-virtual`):**
+  - **GF(2) Algebraic Custom CRC-8 & CRC-16 Polynomial Discovery** (`discover_custom_crc`): recovers non-catalog custom polynomials, `init`, reflection, and arbitrary `xor_out` masks in milliseconds (with `>= 4` distinct-packet anti-overfitting guard).
+  - Native **`IEEE-754 Float32` (BE/LE)** and fixed-width **`AsciiString`** protocol field kinds across schema validation, `FrameCodec`, differential inference, telemetry decoding, `SafetyGuard`, `ActiveVerifier`, `SpecTwinRuntime`, and all 8 codegen targets.
+  - **6th Built-In Black-Box Simulator: `VoltPulse UART Bench Power Meter` (`voltpulse-uart`)** exercising `SerialUart`, `Float32 LE`, `AsciiString(4)`, `CRC-16/XMODEM`, and `Float32 LE` RX telemetry (`100.0%` re-encode & `VERIFIED`).
+  - **Interactive Packet Annotator** (`apply_packet_annotations` + `POST /api/capture/annotate`) to label imported `.pcapng`/`.pcap`/`.csv` captures and re-run deterministic inference immediately.
+- **8-Target SDK & Firmware Compiler (`liberatehw-codegen`):**
+  - Added zero-malloc single-header **`C / C++` embedded driver (`c_cpp/*.h`)** for ESP32 / Arduino / STM32 / RP2040 (verified with `gcc -std=c99 -Wall -Wextra -Werror`).
+  - Added idiomatic zero-dependency **`Go` driver package (`go/*.go`)**.
+  - Added **`ESPHome` YAML integration (`esphome/*.yaml`)** paired cleanly with the C/C++ header.
+  - Added auto-generated **`Python unittest / pytest` suite (`python/test_*_driver.py`)** alongside every Python driver (10 artifacts total per device).
+- **Live Protocol Engineering Tools (`liberatehw-spec`, `liberatehw-cli`, Studio UI):**
+  - **`liberatehw decode <spec> <hex>`** + `POST /api/decode` + Studio **Live Hex Frame Dissector** diagnosing bad checksums (`expected_hex` vs `actual_hex`) while still decoding fields.
+  - **`liberatehw diff <old.hwspec> <new.hwspec>`** + `POST /api/diff` for structural firmware protocol revision comparison.
+  - **Live Editable `.hwspec v1` YAML Workbench** (`POST /api/spec/validate`) inside Studio Protocol Lab.
+  - **Real Bidirectional `WebBluetooth`, `WebUSB`, and `WebSerial`** browser hardware bridge (`ui/src/lib/webHardware.ts`) paired with Zero-Brick guarded `POST /api/control/encode`.
+- **20-Device Open `.hwspec` Registry + Host USB Auto-Match + Docker:**
+  - Expanded `registry/` to **20 validated `.hwspec` files** (6 virtual + 14 real-world devices including Govee H6159 BLE LED, LCUS CH340 UART Relay, Modbus RTU Sensor, Sony VISCA PTZ Camera, Yeelight LAN TCP Bulb, and Local LAN Smart Dimmer).
+  - Added **`liberatehw registry match`** + `GET /api/registry/match` + Studio `Auto-Match Host USB` button.
+  - Added multi-stage **`Dockerfile`**, **`docker-compose.yml`**, and **`.dockerignore`**.
+
 ## [1.0.0] - 2026-12-16
 
 ### Added
-- **Deterministic Hardware Protocol Reverse-Engineering Engine (`liberatehw-infer`, `liberatehw-checksum`, `liberatehw-capture`):**
-  - Automatic differential clustering, opcode discriminator discovery, sequence-counter separation (with enum-bijection guard), 8-bit/16-bit (BE/LE) linear & monotonic slider regression, RGB triad matching, shared bit-packed flags, handshake extraction, and RX telemetry inference.
-  - Automatic **variable-length TLV `LengthField` detection** (`overhead_offset` solving across heterogeneous frame lengths).
-  - Bit-accurate checksum solver for `XOR-8`, `Sum-8`, `Sum-8 TwosComp`, `Sum-16`, `Fletcher-16`, `CRC-8` (SMBUS, MAXIM-DOW, ITU, ROHC), `CRC-16` (MODBUS, CCITT-FALSE, XMODEM, KERMIT, USB), and `CRC-32` with header-skip, trailer-preservation, and anti-overfitting scoring.
-  - Pure-Rust capture parsers for **Windows USBPcap**, **Linux `usbmon`**, **Ethernet UDP PCAP**, **Android `btsnoop_hci.log` (ATT)**, `.hwcap`, and `.jsonl`, plus $O(N)$ Shannon entropy encryption detection (`EncryptionDetected` fail-fast).
-- **Zero-Brick Hardware Safety Engine (`liberatehw-safety`):**
-  - `SafetyGuard` enforcing DFU/bootloader/flash blocklist, fail-closed `constant_mask` & `template_hex` invariants, strict observed-bounds interpolation (rejecting NaN/infinity and field-type confusion), checksum recomputation checks, and handshake step validation.
-  - `ActiveVerifier` with inter-probe rate limiting and loopback-locked Studio verification by default (`--allow-lan-verify` opt-in).
-- **5 Built-In Black-Box Proprietary Simulators (`liberatehw-virtual`):**
-  - `LuminaGlow Smart RGB Lamp` (BLE GATT, 2-step handshake, `u16 BE`, `CRC-16/MODBUS`)
-  - `KryptonPad Macro Keyboard` (USB HID, sequence counter, 3 packed bitflags, `XOR-8`)
-  - `AuraScale Smart Scale` (BLE GATT, RX telemetry `0.01 kg` + stability flag, `Sum-8`)
-  - `BreezeNet Smart AC` (LAN UDP, offset temperature `16..30 °C`, `Fletcher-16`)
-  - `NovaRing Biometric Ring` (BLE GATT, variable-length TLV `LengthField`, `u16 LE` sample rate, RGB LED, biometric telemetry, `CRC-8/MAXIM-DOW`)
-- **Multi-Protocol Virtual Hardware Twin (`.hwtwin`):**
-  - Generic `.hwspec`-driven stateful simulator over **UDP**, **TCP**, and standard **USB/IP v1.1.1** (`OP_REQ_DEVLIST`, `OP_REQ_IMPORT`, `USBIP_CMD_SUBMIT` OUT/IN URBs) with deterministic seeded `ChaosProfile` (latency, packet drops, checksum corruption).
-- **Bidirectional Multi-Target Driver Compiler (`liberatehw-codegen`):**
-  - Generates injection-safe **Python 3**, **TypeScript + WebBluetooth**, **Rust** (verified with `rustc --edition=2024 -D warnings`), **Home Assistant MQTT Auto-Discovery**, and **Wireshark Lua** dissectors — including full `LengthField` encoding and bidirectional `decode_*` telemetry decoders in Python, TypeScript, and Rust — plus 1-click ZIP export.
-- **Native Hardware Transports (`liberatehw-transport`):**
-  - Async `LanUdpAdapter`, `LanTcpAdapter`, `SerialAdapter`, native `UsbAdapter` (`nusb` interrupt OUT/IN), Android `adb` `btsnoop` puller, and host capture capability detection (`USBPcap`, `usbmon`, `adb`).
-- **Open Community `.hwspec` Registry (`registry/`):**
-  - 13 schema-validated specs (5 virtual + 8 real-world devices: ELK-BLEDOM, Elgato Stream Deck Mini, ESC/POS Thermal Printer, OBD-II CAN Monitor, MagicHome Wi-Fi RGBW, Logitech HID++ 2.0 Mouse, Xiaomi Mi Scale 2, and Local LAN Smart Power Relay).
-- **Embedded Bilingual Studio UI (`ui/` + `rust-embed`):**
-  - Single-binary Daylight Precision Hardware Bench interface with 100% mirrored **Arabic (RTL)** and **English (LTR)** layouts, WCAG 2.2 AA contrast, live `/ws/stream` WebSocket Wire Bus Feed, Byte-Diff Heatmap (`LengthField` + all byte roles), WebUSB/WebBluetooth browser probes, and multi-protocol Twin launcher.
-- **Security & Quality:**
-  - Workspace-wide `unsafe_code = "forbid"`, `unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"`.
-  - Audited against command/code injection, WebSocket CSWSH/DoS, CORS SSRF, and path traversal, with 43 automated unit/integration/E2E/security tests.
+- Initial stable release: 10-crate acyclic Rust workspace (`unsafe_code = "forbid"`), TLV `LengthField` inference, 5 built-in simulators, UDP/TCP/USB-IP v1.1.1 Virtual Hardware Twin, 5-target bidirectional codegen, 13-device registry, and bilingual Arabic RTL / English LTR Studio UI.

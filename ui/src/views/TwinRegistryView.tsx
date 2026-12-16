@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Translations } from "../i18n/translations";
-import type { HwSpec, RegistryEntry, TwinMetrics, TwinProtocol } from "../types";
+import type { HwSpec, RegistryEntry, RegistryMatchItem, TwinMetrics, TwinProtocol } from "../types";
 import { api } from "../lib/api";
+import { BidiText } from "../components/BidiText";
 import { LtrToken } from "../components/LtrToken";
 
 interface TwinRegistryViewProps {
@@ -35,6 +36,7 @@ export function TwinRegistryView({
 
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<RegistryEntry[]>([]);
+  const [hostMatches, setHostMatches] = useState<RegistryMatchItem[] | null>(null);
 
   useEffect(() => {
     void api
@@ -117,6 +119,16 @@ export function TwinRegistryView({
     }
   }
 
+  async function handleMatchHost() {
+    setError(null);
+    try {
+      const res = await api.matchRegistry();
+      setHostMatches(res.matches);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   return (
     <>
       {error && (
@@ -128,8 +140,12 @@ export function TwinRegistryView({
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="section-heading">{t.twinHeading}</h2>
-            <p className="section-note">{t.twinNote}</p>
+            <h2 className="section-heading">
+              <BidiText text={t.twinHeading} />
+            </h2>
+            <p className="section-note">
+              <BidiText text={t.twinNote} />
+            </p>
           </div>
           <div className="segmented">
             {!running ? (
@@ -285,15 +301,48 @@ export function TwinRegistryView({
 
       <section className="panel">
         <div className="panel-header">
-          <h2 className="section-heading">{t.registryHeading}</h2>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t.registrySearchPlaceholder}
-            style={{ minWidth: "260px" }}
-          />
+          <h2 className="section-heading">
+            <BidiText text={t.registryHeading} />
+          </h2>
+          <div className="segmented">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.registrySearchPlaceholder}
+              style={{ minWidth: "290px" }}
+            />
+            <button type="button" className="btn" onClick={() => void handleMatchHost()}>
+              <BidiText text={t.matchHostBtn} />
+            </button>
+          </div>
         </div>
+        {hostMatches !== null && (
+          <div style={{ marginBottom: "0.85rem" }}>
+            {hostMatches.length === 0 ? (
+              <p className="section-note">{t.matchNoneFound}</p>
+            ) : (
+              <div className="tag-row">
+                {hostMatches.map((m, idx) => (
+                  <button
+                    key={`${m.entry.spec.device.id}-${idx}`}
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() =>
+                      onLoadRegistrySpec(m.entry.spec, JSON.stringify(m.entry.spec, null, 2))
+                    }
+                  >
+                    <LtrToken mono>
+                      {m.vendor_id.toString(16).padStart(4, "0").toUpperCase()}:
+                      {m.product_id.toString(16).padStart(4, "0").toUpperCase()} →{" "}
+                      {m.entry.spec.device.id}
+                    </LtrToken>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {entries.length === 0 ? (
           <p className="section-note">{t.noneDetected}</p>
         ) : (

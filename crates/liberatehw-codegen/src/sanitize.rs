@@ -243,6 +243,26 @@ pub fn escape_string_literal(raw: &str) -> String {
     out
 }
 
+/// Escapes an arbitrary string safely for double-quoted literals in Go and YAML 1.2
+/// where `\'` is illegal (leaves `'` unescaped while escaping `\`, `"`, control chars,
+/// U+2028/U+2029, and Bidi overrides).
+#[must_use]
+pub fn escape_double_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if is_unsafe_unicode(c) => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Sanitizes arbitrary text into a safe single-line comment (stripping CR/LF, U+2028/U+2029,
 /// NUL, control characters, and Unicode Bidi controls).
 #[must_use]

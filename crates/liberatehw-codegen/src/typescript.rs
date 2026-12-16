@@ -90,10 +90,10 @@ fn emit_ts_command(out: &mut String, cmd: &CommandSpec, method_name: &str) {
             continue;
         }
         let ty = match &field.kind {
-            FieldKind::UInt { .. } | FieldKind::Int { .. } => "number",
+            FieldKind::UInt { .. } | FieldKind::Int { .. } | FieldKind::Float32 { .. } => "number",
             FieldKind::SequenceCounter { .. } => "number | undefined",
             FieldKind::Bool { .. } | FieldKind::BitFlag { .. } => "boolean",
-            FieldKind::Enum { .. } => "string",
+            FieldKind::Enum { .. } | FieldKind::AsciiString { .. } => "string",
             FieldKind::ColorRgb => "RgbColor",
             FieldKind::LengthField { .. } => continue,
         };
@@ -241,6 +241,16 @@ fn emit_ts_field(out: &mut String, field: &FieldSpec, pname: &str) {
                 );
             }
         }
+        FieldKind::Float32 { endian } => {
+            let le = *endian == Endianness::Little;
+            let _ = writeln!(out, "    view.setFloat32({off}, params.{pname}, {le});");
+        }
+        FieldKind::AsciiString { len } => {
+            let _ = writeln!(
+                out,
+                "    for (let i = 0; i < {len}; i++) {{ buf[{off} + i] = i < params.{pname}.length ? (params.{pname}.charCodeAt(i) & 0x7F) : 0; }}"
+            );
+        }
     }
 }
 
@@ -353,6 +363,17 @@ fn emit_ts_telemetry(out: &mut String, tel: &TelemetrySpec, method_name: &str) {
             }
             FieldKind::Bool { true_value, .. } => {
                 let _ = writeln!(out, "    result[\"{key}\"] = raw[{off}] === {true_value};");
+            }
+            FieldKind::Float32 { endian } => {
+                let le = *endian == Endianness::Little;
+                let _ = writeln!(out, "    result[\"{key}\"] = view.getFloat32({off}, {le});");
+            }
+            FieldKind::AsciiString { len } => {
+                let _ = writeln!(
+                    out,
+                    "    result[\"{key}\"] = String.fromCharCode(...raw.subarray({off}, {})).replace(/\\0+$/, \"\").trimEnd();",
+                    off + *len
+                );
             }
             _ => {}
         }

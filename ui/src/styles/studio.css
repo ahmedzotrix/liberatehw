@@ -96,6 +96,10 @@ body {
 .studio-rail {
   background-color: var(--bg-rail);
   border-inline-end: 1px solid var(--border-hairline);
+  min-width: 0;
+}
+
+.studio-rail-inner {
   display: flex;
   flex-direction: column;
   padding: 1.25rem 0.875rem;
@@ -103,7 +107,7 @@ body {
 }
 
 @media (min-width: 1025px) {
-  .studio-rail {
+  .studio-rail-inner {
     position: sticky;
     top: 0;
     height: 100vh;
@@ -264,13 +268,14 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .topbar-title-group {
   display: flex;
   flex-direction: column;
   gap: 0.125rem;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -293,6 +298,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 0.625rem;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .status-tag {
@@ -426,6 +432,12 @@ textarea:focus-visible {
   unicode-bidi: isolate;
   display: inline-block;
   white-space: nowrap;
+}
+
+.ltr-inline {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline;
 }
 
 .mono {
@@ -708,6 +720,13 @@ textarea:focus-visible {
   max-height: 210px;
 }
 
+.yaml-editor {
+  width: 100%;
+  min-height: 340px;
+  resize: vertical;
+  color: var(--ink-primary);
+}
+
 /* Forms & Live Controls */
 .split-grid {
   display: grid;
@@ -810,7 +829,12 @@ select {
   .studio-rail {
     border-inline-end: none;
     border-bottom: 1px solid var(--border-hairline);
+  }
+  .studio-rail-inner {
     padding: 0.875rem 1rem;
+  }
+  .topbar {
+    flex-wrap: wrap;
   }
   .nav-list {
     flex-direction: row;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { TRANSLATIONS, type Lang } from "./i18n/translations";
 import type {
+  CaptureSessionDto,
   HostDevicesResponse,
   HwSpec,
   InferenceReport,
@@ -9,7 +10,9 @@ import type {
   VirtualDeviceInfo,
 } from "./types";
 import { api } from "./lib/api";
+import type { ActiveBrowserDevice } from "./lib/webHardware";
 import { BrandCircuitIcon, ICON_MAP } from "./components/Icons";
+import { BidiText } from "./components/BidiText";
 import { LtrToken } from "./components/LtrToken";
 import { CaptureView } from "./views/CaptureView";
 import { ProtocolLabView } from "./views/ProtocolLabView";
@@ -30,6 +33,8 @@ export function App() {
   const [hostDevices, setHostDevices] = useState<HostDevicesResponse | null>(null);
 
   const [activeVirtualId, setActiveVirtualId] = useState<string | undefined>(undefined);
+  const [session, setSession] = useState<CaptureSessionDto | null>(null);
+  const [activeHardware, setActiveHardware] = useState<ActiveBrowserDevice | null>(null);
   const [report, setReport] = useState<InferenceReport | null>(null);
   const [spec, setSpec] = useState<HwSpec | null>(null);
   const [specYaml, setSpecYaml] = useState<string>("");
@@ -125,9 +130,11 @@ export function App() {
     deviceId: string | undefined,
     newReport: InferenceReport,
     yaml: string,
-    state: Record<string, unknown>
+    state: Record<string, unknown>,
+    capturedSession?: CaptureSessionDto
   ) {
     setActiveVirtualId(deviceId);
+    setSession(capturedSession ?? null);
     setReport(newReport);
     setSpec(newReport.spec);
     setSpecYaml(yaml);
@@ -136,8 +143,15 @@ export function App() {
     setPage("lab");
   }
 
+  function handleSpecUpdated(newSpec: HwSpec, newYaml: string) {
+    setSpec(newSpec);
+    setSpecYaml(newYaml);
+    setReport((prev) => (prev ? { ...prev, spec: newSpec } : prev));
+  }
+
   function handleLoadRegistrySpec(loadedSpec: HwSpec, serialized: string) {
     setActiveVirtualId(undefined);
+    setSession(null);
     setSpec(loadedSpec);
     setSpecYaml(serialized);
     setReport(null);
@@ -149,7 +163,8 @@ export function App() {
   return (
     <div className="studio-shell">
       <aside className="studio-rail" aria-label={t.ariaWorkspaceNav}>
-        <div className="brand-header">
+        <div className="studio-rail-inner">
+          <div className="brand-header">
           <div className="brand-mark">
             <BrandCircuitIcon />
           </div>
@@ -158,7 +173,7 @@ export function App() {
               <LtrToken>LiberateHW</LtrToken>
             </div>
             <div className="brand-version">
-              <LtrToken mono>v1.0.0 · .hwspec 1.0</LtrToken>
+              <LtrToken mono>v2.0.0 · .hwspec 1.0</LtrToken>
             </div>
           </div>
         </div>
@@ -190,23 +205,24 @@ export function App() {
             <span className="name">{spec ? spec.device.name : t.noDeviceLoaded}</span>
           </div>
 
-          <div className="lang-switch" role="group" aria-label={t.ariaLanguage}>
-            <button
-              type="button"
-              className="lang-btn"
-              aria-pressed={lang === "ar"}
-              onClick={() => setLang("ar")}
-            >
-              العربية
-            </button>
-            <button
-              type="button"
-              className="lang-btn"
-              aria-pressed={lang === "en"}
-              onClick={() => setLang("en")}
-            >
-              English
-            </button>
+            <div className="lang-switch" role="group" aria-label={t.ariaLanguage}>
+              <button
+                type="button"
+                className="lang-btn"
+                aria-pressed={lang === "ar"}
+                onClick={() => setLang("ar")}
+              >
+                العربية
+              </button>
+              <button
+                type="button"
+                className="lang-btn"
+                aria-pressed={lang === "en"}
+                onClick={() => setLang("en")}
+              >
+                English
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -214,8 +230,12 @@ export function App() {
       <main className="studio-main">
         <header className="topbar">
           <div className="topbar-title-group">
-            <h1 className="page-title">{pageMeta[page].title}</h1>
-            <p className="page-subtitle">{pageMeta[page].subtitle}</p>
+            <h1 className="page-title">
+              <BidiText text={pageMeta[page].title} />
+            </h1>
+            <p className="page-subtitle">
+              <BidiText text={pageMeta[page].subtitle} />
+            </p>
           </div>
           <div className="status-strip">
             <span className="status-tag">
@@ -237,6 +257,8 @@ export function App() {
               t={t}
               virtualDevices={virtualDevices}
               hostDevices={hostDevices}
+              activeHardware={activeHardware}
+              onHardwareChange={setActiveHardware}
               onCaptured={handleCaptured}
             />
           )}
@@ -244,9 +266,17 @@ export function App() {
             <ProtocolLabView
               t={t}
               report={report}
+              session={session}
               specYaml={specYaml}
               activeVirtualId={activeVirtualId}
               verification={verification}
+              onSpecUpdated={handleSpecUpdated}
+              onAnnotated={(newSess, newRep, newYaml) => {
+                setSession(newSess);
+                setReport(newRep);
+                setSpec(newRep.spec);
+                setSpecYaml(newYaml);
+              }}
               onVerified={(v, st) => {
                 setVerification(v);
                 setDeviceState(st);
@@ -260,6 +290,7 @@ export function App() {
               spec={spec}
               specYaml={specYaml}
               activeVirtualId={activeVirtualId}
+              activeHardware={activeHardware}
               deviceState={deviceState}
               streamEvents={streamEvents}
               wsConnected={wsConnected}

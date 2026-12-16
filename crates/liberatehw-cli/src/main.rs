@@ -23,6 +23,9 @@ enum CliTarget {
     Python,
     Ts,
     Rust,
+    C,
+    Go,
+    Esphome,
     Ha,
     Wireshark,
     All,
@@ -34,6 +37,9 @@ impl From<CliTarget> for CodegenTarget {
             CliTarget::Python => Self::Python,
             CliTarget::Ts => Self::TypeScript,
             CliTarget::Rust => Self::Rust,
+            CliTarget::C => Self::CCpp,
+            CliTarget::Go => Self::Go,
+            CliTarget::Esphome => Self::EspHome,
             CliTarget::Ha => Self::HomeAssistant,
             CliTarget::Wireshark => Self::WiresharkLua,
             CliTarget::All => Self::All,
@@ -45,7 +51,9 @@ impl From<CliTarget> for CodegenTarget {
 enum CaptureFormat {
     Auto,
     Pcap,
+    Pcapng,
     Btsnoop,
+    Csv,
     Jsonl,
     Hwcap,
 }
@@ -61,14 +69,14 @@ enum TwinProtocol {
 enum Commands {
     /// Run a complete end-to-end black-box demo (Capture -> Infer -> Verify -> Compile) on built-in proprietary simulators
     Demo {
-        /// Device ID (`luminaglow-lamp`, `kryptonpad-kbd`, `aurascale-ble`, `breezenet-ac`, `novaring-tlv`, or `all`)
+        /// Device ID (`luminaglow-lamp`, `kryptonpad-kbd`, `aurascale-ble`, `breezenet-ac`, `novaring-tlv`, `voltpulse-uart`, or `all`)
         #[arg(long, default_value = "luminaglow-lamp")]
         device: String,
         /// Optional output directory to write inferred .hwspec and compiled SDKs
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Infer a canonical .hwspec protocol file from a capture (.pcap, btsnoop_hci.log, .hwcap, .jsonl)
+    /// Infer a canonical .hwspec protocol file from a capture (.pcapng, .pcap, btsnoop_hci.log, .csv, .hwcap, .jsonl)
     Infer {
         /// Path to the capture file
         input: PathBuf,
@@ -131,6 +139,41 @@ enum Commands {
     },
     /// List connected physical USB/Serial devices and built-in virtual simulators
     Devices,
+    /// Live transparent LAN UDP/TCP MITM proxy capture to record vendor traffic into .hwcap
+    Capture {
+        /// Local bind address to listen on for vendor app traffic (e.g. 127.0.0.1:55443)
+        #[arg(long)]
+        listen: SocketAddr,
+        /// Upstream hardware device address to forward packets to (e.g. 192.168.1.50:55443)
+        #[arg(long)]
+        target: SocketAddr,
+        /// Transport protocol to proxy (`udp` or `tcp`)
+        #[arg(long, default_value = "udp")]
+        protocol: String,
+        /// Output .hwcap file path
+        #[arg(long, default_value = "captured.hwcap")]
+        out: PathBuf,
+        /// Optional auto-stop duration in seconds (otherwise stops on Ctrl+C)
+        #[arg(long)]
+        duration_secs: Option<u64>,
+    },
+    /// Dissect and verify any raw hex frame against a .hwspec file (diagnoses checksum mismatches)
+    Decode {
+        /// Path to the .hwspec YAML file
+        spec: PathBuf,
+        /// Hex payload string (spaces and 0x prefixes allowed)
+        hex: String,
+    },
+    /// Compare two .hwspec protocol revisions to inspect command, field, or checksum drift
+    Diff {
+        /// Baseline .hwspec YAML file
+        old_spec: PathBuf,
+        /// Updated .hwspec YAML file
+        new_spec: PathBuf,
+        /// Emit structured JSON instead of human-readable summary
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// Pull Bluetooth HCI snoop log directly from a connected Android phone via adb
     PullAndroidBle {
         #[arg(long, default_value = "btsnoop_hci.log")]
@@ -170,6 +213,11 @@ enum RegistryAction {
         #[arg(long, default_value = "./registry")]
         dir: PathBuf,
     },
+    /// Scan connected host USB devices and match them against the community .hwspec registry
+    Match {
+        #[arg(long, default_value = "./registry")]
+        dir: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -186,7 +234,9 @@ async fn main() -> Result<()> {
             let fmt = match format {
                 CaptureFormat::Auto => "auto",
                 CaptureFormat::Pcap => "pcap",
+                CaptureFormat::Pcapng => "pcapng",
                 CaptureFormat::Btsnoop => "btsnoop",
+                CaptureFormat::Csv => "csv",
                 CaptureFormat::Jsonl => "jsonl",
                 CaptureFormat::Hwcap => "hwcap",
             };
@@ -233,12 +283,26 @@ async fn main() -> Result<()> {
             };
             commands::run_twin(&spec, proto, bind, chaos).await
         }
+        Commands::Capture {
+            listen,
+            target,
+            protocol,
+            out,
+            duration_secs,
+        } => commands::run_capture_proxy(&protocol, listen, target, &out, duration_secs).await,
+        Commands::Decode { spec, hex } => commands::run_decode(&spec, &hex),
+        Commands::Diff {
+            old_spec,
+            new_spec,
+            json,
+        } => commands::run_diff(&old_spec, &new_spec, json),
         Commands::Devices => commands::run_devices(),
         Commands::PullAndroidBle { out } => commands::run_pull_android_ble(&out),
         Commands::Registry { action } => match action {
             RegistryAction::List { dir } => commands::run_registry_list(&dir),
             RegistryAction::Search { query, dir } => commands::run_registry_search(&dir, &query),
             RegistryAction::Validate { dir } => commands::run_registry_validate(&dir),
+            RegistryAction::Match { dir } => commands::run_registry_match(&dir),
         },
         Commands::Ui {
             host,

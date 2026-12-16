@@ -31,6 +31,7 @@ pub fn generate_python(spec: &HwSpec) -> Vec<GeneratedFile> {
     );
     let _ = writeln!(out, "from __future__ import annotations");
     let _ = writeln!(out, "import socket");
+    let _ = writeln!(out, "import struct");
     let _ = writeln!(out, "from typing import Dict, List, Optional, Tuple, Any\n");
 
     // Built-in bit-accurate checksum helpers
@@ -101,11 +102,50 @@ pub fn generate_python(spec: &HwSpec) -> Vec<GeneratedFile> {
     let _ = writeln!(out, "            except socket.timeout:");
     let _ = writeln!(out, "                return None\n");
 
-    vec![GeneratedFile {
-        path: format!("python/{mod_name}_driver.py"),
-        language: "python".to_string(),
-        content: out,
-    }]
+    let test_py = build_python_pytest(spec, &class_name, &mod_name);
+
+    vec![
+        GeneratedFile {
+            path: format!("python/{mod_name}_driver.py"),
+            language: "python".to_string(),
+            content: out,
+        },
+        GeneratedFile {
+            path: format!("python/test_{mod_name}_driver.py"),
+            language: "python".to_string(),
+            content: test_py,
+        },
+    ]
+}
+
+fn build_python_pytest(spec: &HwSpec, class_name: &str, mod_name: &str) -> String {
+    let mut t = String::new();
+    let _ = writeln!(
+        t,
+        "# Auto-generated pytest / unittest suite for {} by LiberateHW",
+        sanitize_comment(&spec.device.name)
+    );
+    let _ = writeln!(t, "import unittest");
+    let _ = writeln!(t, "from {mod_name}_driver import {class_name}\n");
+    let _ = writeln!(t, "class Test{class_name}(unittest.TestCase):");
+    let _ = writeln!(t, "    def setUp(self) -> None:");
+    let _ = writeln!(t, "        self.driver = {class_name}()\n");
+    let mut scope = ScopeAllocator::new();
+    for cmd in &spec.commands {
+        let fn_name = scope.alloc_snake(&format!("encode_{}", cmd.id));
+        let test_name = format!("test_{fn_name}_frame_length");
+        let _ = writeln!(t, "    def {test_name}(self) -> None:");
+        let _ = writeln!(t, "        frame = self.driver.{fn_name}()");
+        let _ = writeln!(t, "        self.assertIsInstance(frame, bytes)");
+        let _ = writeln!(
+            t,
+            "        self.assertEqual(len(frame), {})\n",
+            cmd.frame_len
+        );
+    }
+    let _ = writeln!(t, "if __name__ == \"__main__\":");
+    let _ = writeln!(t, "    unittest.main()");
+    t
 }
 
 fn emit_python_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
@@ -121,13 +161,20 @@ fn emit_python_command(out: &mut String, cmd: &CommandSpec, fn_name: &str) {
             FieldKind::SequenceCounter { .. } => {
                 params.push(format!("{pname}: Optional[int] = None"));
             }
-            FieldKind::UInt { .. } | FieldKind::Int { .. } => {
+            FieldKind::UInt { .. } | FieldKind::Int { .. } | FieldKind::Float32 { .. } => {
                 let def = field
                     .ui_min
                     .or_else(|| field.raw_min.map(|v| v as f64))
                     .filter(|v| v.is_finite())
                     .unwrap_or(0.0);
                 params.push(format!("{pname}: float = {def}"));
+            }
+            FieldKind::AsciiString { .. } => {
+                let def = match &field.default_value {
+                    Some(liberatehw_spec::FieldValue::Text(s)) => escape_string_literal(s),
+                    _ => String::new(),
+                };
+                params.push(format!("{pname}: str = \"{def}\""));
             }
             FieldKind::Bool { .. } | FieldKind::BitFlag { .. } => {
                 params.push(format!("{pname}: bool = False"));
@@ -285,6 +332,29 @@ fn emit_python_field_write(out: &mut String, field: &FieldSpec, pname: &str) {
                 out,
                 "        __lhw_buf[{off}:{}] = max(0, len(__lhw_buf) + ({overhead_offset})).to_bytes({bytes}, \"{order}\", signed=False)",
                 off + *bytes
+            );
+        }
+        FieldKind::Float32 { endian } => {
+            let fmt = if *endian == Endianness::Big {
+                ">f"
+            } else {
+                "<f"
+            };
+            let _ = writeln!(
+                out,
+                "        __lhw_buf[{off}:{}] = struct.pack(\"{fmt}\", float({pname}))",
+                off + 4
+            );
+        }
+        FieldKind::AsciiString { len } => {
+            let _ = writeln!(
+                out,
+                "        __lhw_txt_{pname} = str({pname}).encode(\"ascii\", errors=\"replace\")[:{len}].ljust({len}, b\"\\x00\")"
+            );
+            let _ = writeln!(
+                out,
+                "        __lhw_buf[{off}:{}] = __lhw_txt_{pname}",
+                off + *len
             );
         }
     }
@@ -461,6 +531,25 @@ fn emit_python_telemetry(out: &mut String, tel: &TelemetrySpec, fn_name: &str) {
                 let _ = writeln!(
                     out,
                     "        result[\"{fname}\"] = (raw[{off}] == {true_value})"
+                );
+            }
+            FieldKind::Float32 { endian } => {
+                let fmt = if *endian == Endianness::Big {
+                    ">f"
+                } else {
+                    "<f"
+                };
+                let _ = writeln!(
+                    out,
+                    "        result[\"{fname}\"] = struct.unpack(\"{fmt}\", raw[{off}:{}])[0]",
+                    off + 4
+                );
+            }
+            FieldKind::AsciiString { len } => {
+                let _ = writeln!(
+                    out,
+                    "        result[\"{fname}\"] = raw[{off}:{}].split(b\"\\x00\", 1)[0].decode(\"ascii\", errors=\"replace\").rstrip()",
+                    off + *len
                 );
             }
             _ => {}

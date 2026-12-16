@@ -2,6 +2,9 @@
 //! (Python, TypeScript/WebBluetooth, Rust), Home Assistant MQTT Auto-Discovery
 //! bundles, and Wireshark Lua dissectors.
 
+pub mod c_cpp;
+pub mod esphome;
+pub mod go_gen;
 pub mod home_assistant;
 pub mod python;
 pub mod rust_gen;
@@ -35,6 +38,9 @@ pub enum CodegenTarget {
     Python,
     TypeScript,
     Rust,
+    CCpp,
+    Go,
+    EspHome,
     HomeAssistant,
     WiresharkLua,
     All,
@@ -83,6 +89,9 @@ pub fn compile_spec(spec: &HwSpec, target: CodegenTarget) -> Result<GeneratedBun
         CodegenTarget::Python => files.extend(python::generate_python(spec)),
         CodegenTarget::TypeScript => files.extend(typescript::generate_typescript(spec)),
         CodegenTarget::Rust => files.extend(rust_gen::generate_rust(spec)),
+        CodegenTarget::CCpp => files.extend(c_cpp::generate_c_cpp(spec)),
+        CodegenTarget::Go => files.extend(go_gen::generate_go(spec)),
+        CodegenTarget::EspHome => files.extend(esphome::generate_esphome(spec)),
         CodegenTarget::HomeAssistant => {
             files.extend(home_assistant::generate_home_assistant(spec)?)
         }
@@ -91,6 +100,9 @@ pub fn compile_spec(spec: &HwSpec, target: CodegenTarget) -> Result<GeneratedBun
             files.extend(python::generate_python(spec));
             files.extend(typescript::generate_typescript(spec));
             files.extend(rust_gen::generate_rust(spec));
+            files.extend(c_cpp::generate_c_cpp(spec));
+            files.extend(go_gen::generate_go(spec));
+            files.extend(esphome::generate_esphome(spec));
             files.extend(home_assistant::generate_home_assistant(spec)?);
             files.extend(wireshark_lua::generate_wireshark_lua(spec));
         }

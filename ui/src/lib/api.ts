@@ -1,9 +1,14 @@
 import type {
+  ActionLabelDto,
+  CaptureSessionDto,
   FieldValue,
+  FrameDecodeReport,
   GeneratedBundle,
   HostDevicesResponse,
+  HwSpec,
   InferenceReport,
   RegistryEntry,
+  RegistryMatchItem,
   TwinMetrics,
   TwinProtocol,
   VerificationReport,
@@ -40,9 +45,11 @@ export const api = {
     jsonRequest<{ entries: RegistryEntry[] }>(
       `/api/registry${q ? `?q=${encodeURIComponent(q)}` : ""}`
     ),
+  matchRegistry: () => jsonRequest<{ matches: RegistryMatchItem[] }>("/api/registry/match"),
 
   captureVirtual: (device_id: string) =>
     jsonRequest<{
+      session: CaptureSessionDto;
       report: InferenceReport;
       spec_yaml: string;
       device_state: Record<string, unknown>;
@@ -53,12 +60,54 @@ export const api = {
 
   importCapture: (filename: string, content_base64: string, format = "auto") =>
     jsonRequest<{
+      session?: CaptureSessionDto;
       report?: InferenceReport;
       spec_yaml?: string;
       error?: string;
     }>("/api/capture/import", {
       method: "POST",
       body: JSON.stringify({ filename, format, content_base64 }),
+    }),
+
+  annotateCapture: (session: CaptureSessionDto, annotations: Record<number, ActionLabelDto>) =>
+    jsonRequest<{
+      session: CaptureSessionDto;
+      report: InferenceReport;
+      spec_yaml: string;
+    }>("/api/capture/annotate", {
+      method: "POST",
+      body: JSON.stringify({ session, annotations }),
+    }),
+
+  validateSpec: (spec_yaml: string) =>
+    jsonRequest<{
+      valid: boolean;
+      spec: HwSpec;
+      spec_yaml: string;
+    }>("/api/spec/validate", {
+      method: "POST",
+      body: JSON.stringify({ spec_yaml }),
+    }),
+
+  decodeFrame: (spec_yaml: string, hex: string) =>
+    jsonRequest<{ decoded: FrameDecodeReport }>("/api/decode", {
+      method: "POST",
+      body: JSON.stringify({ spec_yaml, hex }),
+    }),
+
+  encodeControl: (
+    spec_yaml: string,
+    command_id: string,
+    values: Record<string, FieldValue>,
+    seq?: number
+  ) =>
+    jsonRequest<{
+      endpoint: string;
+      tx_hex: string;
+      tx_bytes: number[];
+    }>("/api/control/encode", {
+      method: "POST",
+      body: JSON.stringify({ spec_yaml, command_id, values, seq }),
     }),
 
   verifySpec: (spec_yaml: string, virtual_device_id: string) =>

@@ -132,7 +132,7 @@ fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
     });
 
     let bundle = compile_spec(&spec, CodegenTarget::All).unwrap();
-    assert!(bundle.files.len() >= 6);
+    assert_eq!(bundle.files.len(), 10);
 
     // Pack into ZIP cleanly
     let zip_bytes = bundle.to_zip_bytes().unwrap();
@@ -140,12 +140,22 @@ fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
 
     let py = python_bin();
 
-    // 1. Verify generated Python SDK compiles and encodes cleanly despite duplicate Arabic fields!
+    // 1. Verify generated Python SDK + auto-generated unittest suite execute cleanly!
     let py_file = bundle
         .files
         .iter()
-        .find(|f| f.path.starts_with("python/"))
+        .find(|f| {
+            f.path.starts_with("python/")
+                && f.path.ends_with("_driver.py")
+                && !f.path.contains("test_")
+        })
         .unwrap();
+    let py_test_file = bundle
+        .files
+        .iter()
+        .find(|f| f.path.starts_with("python/test_"))
+        .unwrap();
+    assert!(py_test_file.content.contains("unittest.TestCase"));
 
     let script = format!(
         "{}\n\ndrv = Evil11Driver()\nframe = drv.encode_set_light(100.0, 'low', 42.0)\nassert len(frame) == 8 and frame[3] == 255 and frame[5] == 42, frame\nprint('PY_OK:' + frame.hex())\n",
@@ -236,4 +246,52 @@ fn test_codegen_all_targets_and_neutralizes_injection_and_arabic_names() {
         "generated Rust SDK failed rustc -D warnings:\n{}",
         String::from_utf8_lossy(&rustc_out.stderr)
     );
+
+    // 7. Verify generated C/C++ header, Go package, and ESPHome YAML
+    let c_file = bundle.files.iter().find(|f| f.language == "c").unwrap();
+    assert!(c_file.content.contains("static inline size_t lhw_"));
+    if Command::new("gcc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        let c_tmp = std::env::temp_dir().join("lhw_codegen_gcc_test.c");
+        let test_c = format!(
+            "{}\nint main(void) {{ uint8_t b[16]; return lhw_evil_1_1_encode_set_light(b, sizeof(b), 50.0, 0, 10.0) == 8 ? 0 : 1; }}\n",
+            c_file.content
+        );
+        std::fs::write(&c_tmp, test_c).unwrap();
+        let gcc_out = Command::new("gcc")
+            .args([
+                "-std=c99",
+                "-fsyntax-only",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                c_tmp.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&c_tmp);
+        assert!(
+            gcc_out.status.success(),
+            "generated C99 header failed gcc -Wall -Wextra -Werror:\n{}",
+            String::from_utf8_lossy(&gcc_out.stderr)
+        );
+    }
+
+    let go_file = bundle.files.iter().find(|f| f.language == "go").unwrap();
+    assert!(go_file.content.contains("package "));
+    assert!(go_file.content.contains("EncodeSetLight"));
+
+    let esphome_file = bundle
+        .files
+        .iter()
+        .find(|f| f.path.starts_with("esphome/"))
+        .unwrap();
+    assert!(esphome_file.content.contains("esphome:"));
+    assert!(esphome_file.content.contains("includes:"));
+    assert!(esphome_file.content.contains("number:"));
+    assert!(esphome_file.content.contains("select:"));
+    assert!(!esphome_file.content.contains('\u{2028}'));
 }

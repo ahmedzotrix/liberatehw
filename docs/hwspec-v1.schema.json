@@ -66,7 +66,39 @@
           "frame_len": { "type": "integer", "minimum": 1 },
           "template_hex": { "type": "string" },
           "constant_mask": { "type": "array", "items": { "type": "boolean" } },
-          "fields": { "type": "array" },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "label", "offset", "kind"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "label": { "type": "string" },
+                "offset": { "type": "integer", "minimum": 0 },
+                "kind": {
+                  "type": "object",
+                  "required": ["type"],
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "u_int",
+                        "int",
+                        "bool",
+                        "bit_flag",
+                        "enum",
+                        "color_rgb",
+                        "sequence_counter",
+                        "length_field",
+                        "float32",
+                        "ascii_string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
           "checksum": { "type": "object" },
           "expected_ack_prefix_hex": { "type": "string" }
         }

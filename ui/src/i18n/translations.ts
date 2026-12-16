@@ -30,6 +30,9 @@ export interface Translations {
   webHardwareNote: string;
   connectWebBle: string;
   connectWebUsb: string;
+  connectWebSerial: string;
+  disconnectHw: string;
+  hwConnectedLabel: string;
   hostDevicesHeading: string;
   usbDevicesLabel: string;
   serialPortsLabel: string;
@@ -76,6 +79,20 @@ export interface Translations {
   yamlHeading: string;
   copyYaml: string;
   copied: string;
+  editYamlBtn: string;
+  applyYamlBtn: string;
+  yamlAppliedMsg: string;
+  decodeHeading: string;
+  decodeNote: string;
+  decodeBtn: string;
+  decodePlaceholder: string;
+  checksumValidLabel: string;
+  checksumInvalidLabel: string;
+  annotatorHeading: string;
+  annotatorNote: string;
+  annotateReinferBtn: string;
+  actionIdLabel: string;
+  actionValueLabel: string;
   // Controller
   controllerTitle: string;
   controllerSubtitle: string;
@@ -126,6 +143,8 @@ export interface Translations {
   colTransport: string;
   colCommandsCount: string;
   loadSpecBtn: string;
+  matchHostBtn: string;
+  matchNoneFound: string;
 }
 
 export const TRANSLATIONS: Record<Lang, Translations> = {
@@ -149,7 +168,7 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
       "التقط حزم جهاز محاكى فوراً، أو استورد ملفات \u2066USBPcap\u2069 و \u2066Android btsnoop\u2069، أو اربط جهازاً حقيقياً عبر \u2066WebUSB\u2069 و \u2066WebBluetooth\u2069.",
     simulatorsHeading: "أجهزة محاكاة مغلقة مدمجة (اختبار فوري)",
     simulatorsNote:
-      "كل جهاز هنا يحمل بروتوكولاً ثنائياً مغلقاً وحقيقياً (\u2066CRC-16\u2069، \u2066CRC-8\u2069، \u2066XOR-8\u2069، \u2066Sum-8\u2069، \u2066Fletcher-16\u2069، \u2066TLV\u2069) يُعامَل كصندوق أسود بالكامل.",
+      "كل جهاز هنا يحمل بروتوكولاً ثنائياً مغلقاً وحقيقياً (\u2066CRC-16, CRC-8, XOR-8, Sum-8, Fletcher-16, TLV\u2069) يُعامَل كصندوق أسود بالكامل.",
     simulatorDescriptions: {
       "luminaglow-lamp":
         "مصباح بلوتوث ذكي بمصافحة تهيئة من خطوتين، وأوامر منفصلة للطاقة والسطوع والألوان ودرجة الحرارة اللونية (\u2066u16 BE\u2069) محمي بـ \u2066CRC-16/MODBUS\u2069.",
@@ -161,18 +180,23 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
         "مكيف شبكة محلية \u2066LAN UDP\u2069 بترميز حرارة مزاح (\u206616..30 °C\u2069) وسرعات مروحة ومفتاح تأرجح محمي بخوارزمية \u2066Fletcher\u201116\u2069.",
       "novaring-tlv":
         "خاتم استشعار حيوي عبر \u2066BLE GATT\u2069 بإطارات متغيّرة الطول (\u2066TLV Length-Prefix\u2069) مع أنماط اهتزاز ومعدل عينات (\u2066u16\u00A0LE\u2069) ولون \u2066RGB\u2069 وتليميتري نبض محمي بـ \u2066CRC-8/MAXIM-DOW\u2069.",
+      "voltpulse-uart":
+        "جهاز قياس طاقة مخبري عبر \u2066Serial/UART\u2069 بحقول عشرية \u2066Float32\u00A0(LE)\u2069 ووسوم نصية \u2066ASCII\u2069 وتليميتري جهد وتيار محمي بـ \u2066CRC-16/XMODEM\u2069.",
     },
     runGuidedCapture: "بدء الالتقاط والاستنتاج",
     capturing: "جارٍ التحليل...",
     importHeading: "استيراد ملفات الالتقاط الحقيقية",
     importNote:
-      "يدعم ملفات \u2066USBPcap\u2069 و \u2066Linux usbmon (.pcap)\u2069 و \u2066Android btsnoop_hci.log\u2069 و \u2066.hwcap\u2069 و \u2066.jsonl\u2069 مع فحص تلقائي لإنتروبيا التشفير.",
+      "يدعم ملفات \u2066Wireshark .pcapng\u2069 و \u2066USBPcap / usbmon .pcap\u2069 و \u2066Android btsnoop_hci.log\u2069 و \u2066Saleae Logic .csv\u2069 و \u2066.hwcap\u2069 و \u2066.jsonl\u2069 مع فحص تلقائي لإنتروبيا التشفير.",
     chooseFile: "اختيار ملف التقاط",
-    webHardwareHeading: "اتصال مباشر بالهاردوير من المتصفح",
+    webHardwareHeading: "اتصال وتحكم مباشر بالهاردوير من المتصفح",
     webHardwareNote:
-      "اتصل بأجهزة حقيقية على جهازك عبر \u2066WebBluetooth\u2069 أو \u2066WebUSB\u2069 في \u2066Chrome\u2069 و \u2066Edge\u2069 بدون تنصيب تعريفات إضافية.",
-    connectWebBle: "فحص جهاز \u2066WebBluetooth\u2069",
-    connectWebUsb: "فحص جهاز \u2066WebUSB\u2069",
+      "اربط جهازك الحقيقي عبر \u2066WebBluetooth\u2069 أو \u2066WebUSB\u2069 أو \u2066WebSerial\u2069 في \u2066Chrome\u2069 و \u2066Edge\u2069 لإرسال أوامر محمية بحارس \u2066Zero-Brick\u2069 مباشرة من لوحة التحكم.",
+    connectWebBle: "ربط \u2066WebBluetooth\u2069",
+    connectWebUsb: "ربط \u2066WebUSB\u2069",
+    connectWebSerial: "ربط \u2066WebSerial\u2069",
+    disconnectHw: "قطع الاتصال",
+    hwConnectedLabel: "هاردوير متصل:",
     hostDevicesHeading: "المنافذ والأجهزة المتصلة حالياً بالنظام",
     usbDevicesLabel: "أجهزة \u2066USB\u2069 المرصودة",
     serialPortsLabel: "منافذ \u2066Serial / UART\u2069",
@@ -218,9 +242,25 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
       "يختبر فقط قيماً وسطية داخل النطاق المرصود بعد تمرير كل حزمة على حارس منع أوامر \u2066DFU\u2069 و \u2066Bootloader\u2069.",
     runVerifyBtn: "تشغيل التحقق الآمن",
     verifying: "جارٍ التحقق...",
-    yamlHeading: "ملف المواصفات المعياري (\u2066.hwspec v1\u2069)",
+    yamlHeading: "محرّر المواصفات المعياري الحي (\u2066.hwspec v1\u2069)",
     copyYaml: "نسخ \u2066YAML\u2069",
     copied: "تم النسخ",
+    editYamlBtn: "تعديل \u2066YAML\u2069",
+    applyYamlBtn: "تحقق وتطبيق التعديلات",
+    yamlAppliedMsg: "تم التحقق من المخطط وتحديث الاستوديو بنجاح.",
+    decodeHeading: "مفكّك الحزم الثنائية الحي (\u2066Hex Frame Dissector\u2069)",
+    decodeNote:
+      "ألصق أي حزمة \u2066Hex\u2069 ملتقطة من السلك لفك جميع حقولها فوراً وتشخيص صحة الـ \u2066Checksum\u2069 (حتى لو كان تالفاً).",
+    decodeBtn: "فك الحزمة",
+    decodePlaceholder: "7E 01 00 00 A0 40 ...",
+    checksumValidLabel: "\u2066Checksum\u2069 مطابق",
+    checksumInvalidLabel: "\u2066Checksum\u2069 تالف",
+    annotatorHeading: "مُوسِّم الحزم التفاعلي (\u2066Packet Annotator\u2069)",
+    annotatorNote:
+      "أضف وسماً لإجراء المستخدم على حزم الالتقاط الخام (\u2066.pcapng / .csv\u2069) ثم أعد تشغيل محرك الاستنتاج الرياضي.",
+    annotateReinferBtn: "إعادة الاستنتاج بالوسوم",
+    actionIdLabel: "اسم الحقل (\u2066action_id\u2069)",
+    actionValueLabel: "القيمة (\u2066رقم / true / نص\u2069)",
     controllerTitle: "لوحة التحكم المولَّدة تلقائياً",
     controllerSubtitle:
       "تُولَّد عناصر التحكم مباشرة من ملف \u2066.hwspec\u2069 وتُرسل الحزم بعد فحص حارس الأمان \u2066Zero-Brick\u2069 مع مراقبة السلك لحظياً.",
@@ -240,9 +280,9 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     colKind: "المصدر",
     colPayload: "البايتات (\u2066Hex\u2069)",
     colNote: "الملاحظة",
-    codegenTitle: "توليد الـ \u2066SDKs\u2069 وجسر \u2066Home Assistant\u2069",
+    codegenTitle: "توليد الـ \u2066SDKs\u2069 و\u2066C/C++\u2069 و\u2066Go\u2069 و\u2066ESPHome\u2069",
     codegenSubtitle:
-      "حوّل مواصفات \u2066.hwspec\u2069 بضغطة زر إلى مكتبات \u2066Python\u2069 و \u2066TypeScript\u2069 و \u2066Rust\u2069 وجسر \u2066Home Assistant MQTT\u2069 ومفكّك \u2066Wireshark Lua\u2069.",
+      "حوّل مواصفات \u2066.hwspec\u2069 بضغطة زر إلى \u2066Python+pytest\u2069 و \u2066TypeScript/WebBLE\u2069 و \u2066Rust\u2069 و \u2066C/C++\u2069 (\u2066ESP32/Arduino\u2069) و \u2066Go\u2069 و \u2066ESPHome\u2069 و \u2066Home Assistant\u2069 و \u2066Wireshark Lua\u2069.",
     filesLabel: "ملفات",
     downloadZip: "تنزيل الحزمة الكاملة (\u2066ZIP\u2069)",
     copyCode: "نسخ الكود",
@@ -272,6 +312,8 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     colTransport: "البروتوكول",
     colCommandsCount: "الأوامر",
     loadSpecBtn: "تحميل في المختبر",
+    matchHostBtn: "مطابقة أجهزة \u2066USB\u2069 المتصلة",
+    matchNoneFound: "لا يوجد جهاز USB متصل مطابق حالياً في السجل.",
   },
   en: {
     appName: "LiberateHW Studio",
@@ -299,13 +341,16 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     capturing: "Analyzing...",
     importHeading: "Import Real Hardware Captures",
     importNote:
-      "Supports Windows USBPcap, Linux usbmon (.pcap), Android btsnoop_hci.log, .hwcap, and .jsonl with automatic Shannon entropy encryption detection.",
+      "Supports Wireshark .pcapng, Windows USBPcap, Linux usbmon (.pcap), Android btsnoop_hci.log, Saleae Logic .csv, .hwcap, and .jsonl with automatic Shannon entropy encryption detection.",
     chooseFile: "Select Capture File",
-    webHardwareHeading: "Direct Browser Hardware Access",
+    webHardwareHeading: "Direct Live Browser Hardware Control",
     webHardwareNote:
-      "Inspect real BLE GATT or USB devices directly in Chrome / Edge via WebBluetooth and WebUSB with zero OS driver setup.",
-    connectWebBle: "Scan WebBluetooth",
-    connectWebUsb: "Scan WebUSB",
+      "Connect real BLE GATT, USB, or Serial/UART hardware in Chrome / Edge and dispatch Zero-Brick guarded commands straight from Live Controller.",
+    connectWebBle: "Connect WebBluetooth",
+    connectWebUsb: "Connect WebUSB",
+    connectWebSerial: "Connect WebSerial",
+    disconnectHw: "Disconnect",
+    hwConnectedLabel: "Live Hardware:",
     hostDevicesHeading: "Connected Host Hardware Interfaces",
     usbDevicesLabel: "Detected USB Devices",
     serialPortsLabel: "Serial / UART Ports",
@@ -351,9 +396,25 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
       "Replays strictly interpolated mid-range values after checking every frame against DFU / Bootloader / constant-mask guardrails.",
     runVerifyBtn: "Run Safe Verification",
     verifying: "Verifying...",
-    yamlHeading: "Canonical Protocol Specification (.hwspec v1)",
+    yamlHeading: "Live Editable Protocol Spec (.hwspec v1)",
     copyYaml: "Copy YAML",
     copied: "Copied",
+    editYamlBtn: "Edit YAML",
+    applyYamlBtn: "Validate & Apply",
+    yamlAppliedMsg: "Schema validated and applied across Studio.",
+    decodeHeading: "Live Hex Frame Dissector",
+    decodeNote:
+      "Paste any raw wire hex frame to dissect every field immediately and diagnose checksum integrity (even on corrupted frames).",
+    decodeBtn: "Decode Frame",
+    decodePlaceholder: "7E 01 00 00 A0 40 ...",
+    checksumValidLabel: "Checksum OK",
+    checksumInvalidLabel: "Checksum Mismatch",
+    annotatorHeading: "Interactive Packet Annotator",
+    annotatorNote:
+      "Assign action labels to unlabeled imported capture frames (.pcapng / .csv) and re-run deterministic inference immediately.",
+    annotateReinferBtn: "Re-Infer with Labels",
+    actionIdLabel: "Field / Action ID",
+    actionValueLabel: "Value (number / true / text)",
     controllerTitle: "Auto-Generated Live Controller",
     controllerSubtitle:
       "Controls are rendered dynamically from .hwspec, guarded by SafetyGuard, and streamed over the live binary bus.",
@@ -373,9 +434,9 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     colKind: "Source",
     colPayload: "Payload (Hex)",
     colNote: "Note",
-    codegenTitle: "Multi-Target SDK & Integration Compiler",
+    codegenTitle: "8-Target SDK & Firmware Compiler",
     codegenSubtitle:
-      "Compile .hwspec into zero-dependency Python, TypeScript/WebBLE, Rust drivers, Home Assistant MQTT Auto-Discovery, and Wireshark Lua dissectors.",
+      "Compile .hwspec into Python+pytest, TypeScript/WebBLE, Rust, embedded C/C++ (.h for ESP32/Arduino), Go, ESPHome, Home Assistant MQTT, and Wireshark Lua.",
     filesLabel: "files",
     downloadZip: "Download Full ZIP",
     copyCode: "Copy Code",
@@ -399,11 +460,13 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
     twinProtocolLabel: "Twin Transport Protocol",
     twinUsbipHint: "Attach as a virtual USB device with:",
     registryHeading: "Open Community .hwspec Registry",
-    registrySearchPlaceholder: "Search by device name, vendor, or protocol...",
+    registrySearchPlaceholder: "Search device, vendor, or protocol...",
     colId: "ID",
     colDevice: "Device",
     colTransport: "Transport",
     colCommandsCount: "Commands",
     loadSpecBtn: "Load into Studio",
+    matchHostBtn: "Auto-Match Host USB",
+    matchNoneFound: "No connected host USB device matched a registry VID:PID.",
   },
 };

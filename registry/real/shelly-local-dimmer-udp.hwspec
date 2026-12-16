@@ -1,0 +1,78 @@
+schema_version: "1.0"
+device:
+  id: shelly-local-dimmer-udp
+  name: Local LAN Smart Dimmer & Float32 Power Meter
+  vendor: Generic Open-LAN Dimmer
+  model: DIM-2PM-UDP
+  category: lighting
+  description: Local UDP smart dimmer with percentage dimming, channel ASCII label, and IEEE-754 Float32 live wattage & voltage telemetry
+  transport: lan_udp
+  fingerprint:
+    default_port: 5683
+handshake: []
+commands:
+  - id: set_dimmer
+    name: Set Dimmer Level
+    endpoint: "udp:5683"
+    frame_len: 9
+    template_hex: "5A A5 01 64 4C 49 56 45 00"
+    constant_mask: [true, true, true, false, false, false, false, false, false]
+    fields:
+      - name: level_pct
+        label: Dimmer Level
+        offset: 3
+        kind:
+          type: u_int
+          bytes: 1
+          endian: big
+        raw_min: 0
+        raw_max: 100
+        ui_min: 0.0
+        ui_max: 100.0
+        unit: "%"
+        default_value:
+          kind: float
+          value: 75.0
+      - name: room_tag
+        label: Room Tag
+        offset: 4
+        kind:
+          type: ascii_string
+          len: 4
+        default_value:
+          kind: text
+          value: "LIVE"
+    checksum:
+      algorithm:
+        kind: xor8
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 1
+        endian: big
+    expected_ack_prefix_hex: "5A A5 81"
+telemetry:
+  - id: energy_status
+    name: Live Energy Status
+    endpoint: "udp:5683"
+    min_len: 11
+    match_prefix_hex: "5A A5 90"
+    fields:
+      - name: power_watts
+        label: Active Power
+        offset: 3
+        kind:
+          type: float32
+          endian: little
+        unit: "W"
+      - name: voltage_v
+        label: Mains Voltage
+        offset: 7
+        kind:
+          type: float32
+          endian: little
+        unit: "V"
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 150
+  forbidden_prefixes_hex: []

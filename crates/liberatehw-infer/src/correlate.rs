@@ -62,7 +62,33 @@ pub fn infer_cluster_fields(
         }
     }
 
-    // Pass 2: Numeric Sliders (both 2-byte BE/LE u16 and 1-byte u8).
+    // Pass 1.5: Fixed-width ASCII strings (for OLED labels, UART tags, AT parameters).
+    for (action_id, pkts) in &by_action {
+        let text_samples: Vec<(&str, &[u8])> = pkts
+            .iter()
+            .filter_map(|p| match p.action.as_ref().map(|a| &a.value) {
+                Some(ActionValue::Text(s)) => Some((s.as_str(), p.payload.as_slice())),
+                _ => None,
+            })
+            .collect();
+        if text_samples.len() < 2 {
+            continue;
+        }
+        if let Some(field) = infer_ascii_string_field(
+            action_id,
+            &text_samples,
+            frame_len,
+            variable_cols,
+            &claimed_full_bytes,
+        ) {
+            for b in field.spec.offset..field.spec.offset + field.spec.kind.byte_len() {
+                claimed_full_bytes.insert(b);
+            }
+            results.push(field);
+        }
+    }
+
+    // Pass 2: Numeric Sliders (IEEE-754 f32, 2-byte BE/LE u16, and 1-byte u8).
     for (action_id, pkts) in &by_action {
         let slider_samples: Vec<(f64, &[u8])> = pkts
             .iter()
@@ -271,6 +297,66 @@ fn infer_rgb_field(
     None
 }
 
+fn infer_ascii_string_field(
+    action_id: &str,
+    samples: &[(&str, &[u8])],
+    frame_len: usize,
+    variable_cols: &[usize],
+    claimed: &HashSet<usize>,
+) -> Option<InferredField> {
+    let var_set: HashSet<usize> = variable_cols.iter().copied().collect();
+    let max_text_len = samples.iter().map(|(s, _)| s.len()).max().unwrap_or(0);
+    if max_text_len == 0 || max_text_len > frame_len {
+        return None;
+    }
+
+    // Try candidate widths starting from max_text_len up to max_text_len + 4 (for zero-padded buffers).
+    let max_width = (max_text_len + 4).min(frame_len).min(64);
+    for width in max_text_len..=max_width {
+        for start in 0..=frame_len.saturating_sub(width) {
+            if (start..start + width).any(|c| claimed.contains(&c)) {
+                continue;
+            }
+            if !(start..start + width).any(|c| var_set.contains(&c)) {
+                continue;
+            }
+            let exact = samples.iter().all(|(text, pkt)| {
+                let slice = &pkt[start..start + width];
+                let mut expected = vec![0u8; width];
+                let b = text.as_bytes();
+                let copy_n = b.len().min(width);
+                expected[..copy_n].copy_from_slice(&b[..copy_n]);
+                slice == expected.as_slice()
+            });
+            if exact {
+                return Some(InferredField {
+                    spec: FieldSpec {
+                        name: slugify(action_id),
+                        label: title_case(action_id),
+                        offset: start,
+                        kind: FieldKind::AsciiString { len: width },
+                        raw_min: None,
+                        raw_max: None,
+                        ui_min: None,
+                        ui_max: None,
+                        unit: None,
+                        scale: None,
+                        value_offset: None,
+                        default_value: Some(FieldValue::Text(samples[0].0.to_string())),
+                    },
+                    confidence: Confidence::High,
+                    r_squared: Some(1.0),
+                    rationale: format!(
+                        "Exact {width}-byte ASCII string match at bytes[{start}..={}]",
+                        start + width - 1
+                    ),
+                });
+            }
+        }
+    }
+    None
+}
+
 fn infer_slider_field(
     action_id: &str,
     samples: &[(f64, &[u8])],
@@ -283,6 +369,57 @@ fn infer_slider_field(
     let ui_max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if (ui_max - ui_min).abs() < f64::EPSILON {
         return None;
+    }
+
+    // Evaluate 4-byte IEEE-754 Float32 spans (Little & Big Endian) first for exact floating-point fields.
+    let var_set: HashSet<usize> = variable_cols.iter().copied().collect();
+    if frame_len >= 4 {
+        for col in 0..=frame_len - 4 {
+            if (col..col + 4).any(|c| claimed.contains(&c)) {
+                continue;
+            }
+            if !(col..col + 4).any(|c| var_set.contains(&c)) {
+                continue;
+            }
+            for endian in [Endianness::Little, Endianness::Big] {
+                let exact_f32 = samples.iter().all(|(target, pkt)| {
+                    let arr = [pkt[col], pkt[col + 1], pkt[col + 2], pkt[col + 3]];
+                    let val = match endian {
+                        Endianness::Little => f32::from_le_bytes(arr),
+                        Endianness::Big => f32::from_be_bytes(arr),
+                    };
+                    if !val.is_finite() {
+                        return false;
+                    }
+                    let tol = 1e-3 * target.abs().max(1.0);
+                    (f64::from(val) - *target).abs() <= tol
+                });
+                if exact_f32 {
+                    return Some(InferredField {
+                        spec: FieldSpec {
+                            name: slugify(action_id),
+                            label: title_case(action_id),
+                            offset: col,
+                            kind: FieldKind::Float32 { endian },
+                            raw_min: None,
+                            raw_max: None,
+                            ui_min: Some(ui_min),
+                            ui_max: Some(ui_max),
+                            unit: None,
+                            scale: None,
+                            value_offset: None,
+                            default_value: Some(FieldValue::Float(xs[0])),
+                        },
+                        confidence: Confidence::High,
+                        r_squared: Some(1.0),
+                        rationale: format!(
+                            "Exact IEEE-754 Float32 ({endian:?}) match at bytes[{col}..={}] ({ui_min}..={ui_max})",
+                            col + 3
+                        ),
+                    });
+                }
+            }
+        }
     }
 
     // Evaluate 1-byte variable columns.
@@ -305,7 +442,6 @@ fn infer_slider_field(
     }
 
     // Evaluate 2-byte adjacent pairs (both Big-Endian and Little-Endian).
-    let var_set: HashSet<usize> = variable_cols.iter().copied().collect();
     let mut best_u16: Option<(usize, Endianness, f64, i64, i64, f64)> = None;
     for col in 0..frame_len.saturating_sub(1) {
         if claimed.contains(&col) || claimed.contains(&(col + 1)) {
@@ -565,6 +701,20 @@ pub fn linear_fit(xs: &[f64], ys: &[f64]) -> Option<(f64, f64, f64)> {
 }
 
 fn decode_initial_slider_value(spec: &FieldSpec, payload: &[u8]) -> FieldValue {
+    if let FieldKind::Float32 { endian } = spec.kind {
+        let arr = [
+            payload.get(spec.offset).copied().unwrap_or(0),
+            payload.get(spec.offset + 1).copied().unwrap_or(0),
+            payload.get(spec.offset + 2).copied().unwrap_or(0),
+            payload.get(spec.offset + 3).copied().unwrap_or(0),
+        ];
+        let v = match endian {
+            Endianness::Little => f32::from_le_bytes(arr),
+            Endianness::Big => f32::from_be_bytes(arr),
+        };
+        return FieldValue::Float(if v.is_finite() { f64::from(v) } else { 0.0 });
+    }
+
     let raw = match spec.kind {
         FieldKind::UInt { bytes: 2, endian } => {
             let b0 = payload.get(spec.offset).copied().unwrap_or(0);

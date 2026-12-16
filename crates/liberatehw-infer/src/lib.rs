@@ -14,5 +14,5 @@ pub mod telemetry;
 
 pub use pipeline::{
     ByteHeatmapCell, ByteRole, CommandInferenceSummary, FieldHypothesis, InferError,
-    InferenceReport, infer_protocol,
+    InferenceReport, apply_packet_annotations, infer_protocol,
 };

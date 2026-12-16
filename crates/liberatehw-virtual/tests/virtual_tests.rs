@@ -74,7 +74,7 @@ fn simple_ac_spec() -> HwSpec {
 
 #[test]
 fn test_builtin_catalog_and_guided_captures_non_empty() {
-    assert_eq!(builtin_device_catalog().len(), 5);
+    assert_eq!(builtin_device_catalog().len(), 6);
     let mut lamp = LuminaGlowLamp::new();
     let cap_lamp = lamp.run_vendor_guided_capture();
     assert!(cap_lamp.packets.len() >= 15);

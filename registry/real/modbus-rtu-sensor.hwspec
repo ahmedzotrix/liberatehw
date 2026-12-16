@@ -1,0 +1,93 @@
+schema_version: "1.0"
+device:
+  id: modbus-rtu-sensor
+  name: Modbus RTU Industrial Temp & Humidity Sensor
+  vendor: Generic RS485 / Modbus RTU
+  model: XY-MD02
+  category: sensor
+  description: Standard RS485 Modbus RTU holding-register configuration and temperature/humidity telemetry protected by CRC-16/MODBUS (LE)
+  transport: serial_uart
+  fingerprint:
+    baud_rate: 9600
+handshake: []
+commands:
+  - id: set_temp_correction
+    name: Set Temperature Calibration Offset
+    endpoint: "uart:9600"
+    frame_len: 8
+    template_hex: "01 06 01 03 00 00 78 36"
+    constant_mask: [true, true, true, true, false, false, false, false]
+    fields:
+      - name: temp_offset_c
+        label: Temp Offset
+        offset: 4
+        kind:
+          type: int
+          bytes: 2
+          endian: big
+        raw_min: -100
+        raw_max: 100
+        ui_min: -10.0
+        ui_max: 10.0
+        unit: "°C"
+        default_value:
+          kind: float
+          value: 0.0
+    checksum:
+      algorithm:
+        kind: crc16
+        name: CRC-16/MODBUS
+        poly: 32773
+        init: 65535
+        ref_in: true
+        ref_out: true
+        xor_out: 0
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 2
+        endian: little
+    expected_ack_prefix_hex: "01 06 01 03"
+telemetry:
+  - id: env_reading
+    name: Temperature & Humidity Reading
+    endpoint: "uart:9600"
+    min_len: 9
+    match_prefix_hex: "01 03 04"
+    fields:
+      - name: temperature_c
+        label: Temperature
+        offset: 3
+        kind:
+          type: int
+          bytes: 2
+          endian: big
+        scale: 0.1
+        unit: "°C"
+      - name: humidity_pct
+        label: Relative Humidity
+        offset: 5
+        kind:
+          type: u_int
+          bytes: 2
+          endian: big
+        scale: 0.1
+        unit: "%"
+    checksum:
+      algorithm:
+        kind: crc16
+        name: CRC-16/MODBUS
+        poly: 32773
+        init: 65535
+        ref_in: true
+        ref_out: true
+        xor_out: 0
+      placement:
+        range_start: 0
+        trailer_bytes: 0
+        field_len: 2
+        endian: little
+safety:
+  allow_active_probe: true
+  min_probe_interval_ms: 200
+  forbidden_prefixes_hex: []

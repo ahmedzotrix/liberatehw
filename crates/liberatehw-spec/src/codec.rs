@@ -42,6 +42,134 @@ pub enum CodecError {
     InvalidChecksumPlacement(usize),
 }
 
+/// Detailed checksum verification diagnostic returned by [`decode_any_frame`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecksumDiagnostic {
+    pub algorithm: String,
+    pub expected_hex: String,
+    pub actual_hex: String,
+    pub valid: bool,
+}
+
+/// Complete frame dissection result for arbitrary captured or pasted wire bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FrameDecodeReport {
+    /// `"command"` or `"telemetry"`.
+    pub matched_kind: String,
+    pub matched_id: String,
+    pub matched_name: String,
+    pub frame_len: usize,
+    pub fields: BTreeMap<String, FieldValue>,
+    pub checksum: Option<ChecksumDiagnostic>,
+}
+
+/// Dissects any raw frame against all commands and telemetry definitions in `spec`.
+///
+/// Unlike strict [`decode_command`] / [`decode_telemetry`], this diagnostic dissector still
+/// extracts fields when a checksum mismatches and reports `expected_hex` vs `actual_hex`.
+#[must_use]
+pub fn decode_any_frame(spec: &HwSpec, raw: &[u8]) -> Option<FrameDecodeReport> {
+    // 1. Try command definitions matched by frame_len + constant_mask bytes.
+    for cmd in &spec.commands {
+        if raw.len() != cmd.frame_len {
+            continue;
+        }
+        let Some(template) = decode_clean_hex(&cmd.template_hex) else {
+            continue;
+        };
+        if template.len() != raw.len() {
+            continue;
+        }
+        let mask_ok = if cmd.constant_mask.len() == raw.len() {
+            cmd.constant_mask
+                .iter()
+                .enumerate()
+                .all(|(i, &is_const)| !is_const || raw[i] == template[i])
+        } else {
+            raw.first() == template.first()
+        };
+        if !mask_ok {
+            continue;
+        }
+
+        let checksum = cmd
+            .checksum
+            .as_ref()
+            .and_then(|chk| diagnose_checksum(raw, chk));
+        let mut fields = BTreeMap::new();
+        let mut ok = true;
+        for field in &cmd.fields {
+            if let Ok(v) = read_field(raw, field) {
+                fields.insert(field.name.clone(), v);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return Some(FrameDecodeReport {
+                matched_kind: "command".to_string(),
+                matched_id: cmd.id.clone(),
+                matched_name: cmd.name.clone(),
+                frame_len: raw.len(),
+                fields,
+                checksum,
+            });
+        }
+    }
+
+    // 2. Try telemetry definitions matched by min_len + prefix.
+    for tel in &spec.telemetry {
+        if raw.len() < tel.min_len {
+            continue;
+        }
+        let Some(prefix) = decode_clean_hex(&tel.match_prefix_hex) else {
+            continue;
+        };
+        if !raw.starts_with(&prefix) {
+            continue;
+        }
+        let checksum = tel
+            .checksum
+            .as_ref()
+            .and_then(|chk| diagnose_checksum(raw, chk));
+        let mut fields = BTreeMap::new();
+        let mut ok = true;
+        for field in &tel.fields {
+            if let Ok(v) = read_field(raw, field) {
+                fields.insert(field.name.clone(), v);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return Some(FrameDecodeReport {
+                matched_kind: "telemetry".to_string(),
+                matched_id: tel.id.clone(),
+                matched_name: tel.name.clone(),
+                frame_len: raw.len(),
+                fields,
+                checksum,
+            });
+        }
+    }
+
+    None
+}
+
+fn diagnose_checksum(frame: &[u8], chk: &FrameChecksumSpec) -> Option<ChecksumDiagnostic> {
+    let (data_slice, field_slice) = chk.placement.slice_packet(frame)?;
+    let expected = compute(&chk.algorithm, data_slice, chk.placement.endian);
+    let valid = expected.as_slice() == field_slice;
+    Some(ChecksumDiagnostic {
+        algorithm: chk.algorithm.display_name(),
+        expected_hex: hex::encode_upper(&expected),
+        actual_hex: hex::encode_upper(field_slice),
+        valid,
+    })
+}
+
 /// Decoded device-to-host telemetry payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecodedTelemetry {
@@ -479,6 +607,53 @@ fn write_field(frame: &mut [u8], field: &FieldSpec, value: &FieldValue) -> Resul
             };
             write_uint(frame, field.offset, *bytes, *endian, v)?;
         }
+        FieldKind::Float32 { endian } => {
+            let raw_f64 = match value {
+                FieldValue::Float(v) => *v,
+                FieldValue::Int(v) => *v as f64,
+                FieldValue::UInt(v) => *v as f64,
+                _ => {
+                    return Err(CodecError::TypeMismatch {
+                        field: field.name.clone(),
+                    });
+                }
+            };
+            if !raw_f64.is_finite() {
+                return Err(CodecError::NonFiniteFloat {
+                    field: field.name.clone(),
+                });
+            }
+            let f32_val = raw_f64 as f32;
+            if !f32_val.is_finite() {
+                return Err(CodecError::NonFiniteFloat {
+                    field: field.name.clone(),
+                });
+            }
+            let b = match endian {
+                Endianness::Big => f32_val.to_be_bytes(),
+                Endianness::Little => f32_val.to_le_bytes(),
+            };
+            frame[field.offset..field.offset + 4].copy_from_slice(&b);
+        }
+        FieldKind::AsciiString { len } => {
+            let text = match value {
+                FieldValue::Text(s) => s,
+                FieldValue::Enum(s) => s,
+                _ => {
+                    return Err(CodecError::TypeMismatch {
+                        field: field.name.clone(),
+                    });
+                }
+            };
+            let dst = &mut frame[field.offset..field.offset + *len];
+            dst.fill(0);
+            let bytes = text.as_bytes();
+            let copy_n = bytes.len().min(*len);
+            for i in 0..copy_n {
+                let ch = bytes[i];
+                dst[i] = if ch.is_ascii() { ch } else { b'?' };
+            }
+        }
     }
 
     Ok(())
@@ -549,6 +724,34 @@ fn read_field(frame: &[u8], field: &FieldSpec) -> Result<FieldValue, CodecError>
         | FieldKind::LengthField { bytes, endian, .. } => {
             let raw = read_uint(frame, field.offset, *bytes, *endian)?;
             Ok(FieldValue::UInt(raw))
+        }
+        FieldKind::Float32 { endian } => {
+            let arr = [
+                frame[field.offset],
+                frame[field.offset + 1],
+                frame[field.offset + 2],
+                frame[field.offset + 3],
+            ];
+            let val = match endian {
+                Endianness::Big => f32::from_be_bytes(arr),
+                Endianness::Little => f32::from_le_bytes(arr),
+            };
+            if !val.is_finite() {
+                return Err(CodecError::NonFiniteFloat {
+                    field: field.name.clone(),
+                });
+            }
+            Ok(FieldValue::Float(f64::from(val)))
+        }
+        FieldKind::AsciiString { len } => {
+            let slice = &frame[field.offset..field.offset + *len];
+            let trimmed = slice
+                .iter()
+                .copied()
+                .take_while(|&b| b != 0)
+                .collect::<Vec<u8>>();
+            let text = String::from_utf8_lossy(&trimmed).trim_end().to_string();
+            Ok(FieldValue::Text(text))
         }
     }
 }

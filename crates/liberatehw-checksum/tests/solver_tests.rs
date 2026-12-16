@@ -206,3 +206,67 @@ fn test_random_noise_packets_return_no_high_confidence_match() {
         "random packets must never produce High confidence checksum matches"
     );
 }
+
+#[test]
+fn test_discovers_non_catalog_custom_crc8_and_crc16_polynomials() {
+    use liberatehw_checksum::{Crc8Params, Crc16Params};
+
+    // Custom CRC-8 (not in standard catalog): poly=0x39, init=0xFF, xor_out=0x5A
+    let custom8 = ChecksumAlgorithm::Crc8(Crc8Params {
+        name: "SECRET-8".to_string(),
+        poly: 0x39,
+        init: 0xFF,
+        ref_in: false,
+        ref_out: false,
+        xor_out: 0x5A,
+    });
+    let pkts8: Vec<Vec<u8>> = [0x10_u8, 0x25, 0x41, 0x7E, 0xB3]
+        .into_iter()
+        .map(|v| {
+            let mut p = vec![0xAA, 0x04, v, v.wrapping_mul(3)];
+            let c = compute(&custom8, &p, Endianness::Big);
+            p.extend(c);
+            p
+        })
+        .collect();
+    let refs8: Vec<&[u8]> = pkts8.iter().map(Vec::as_slice).collect();
+    let res8 = solve_checksum(&refs8);
+    assert!(!res8.is_empty(), "must recover custom CRC-8 polynomial");
+    assert_eq!(res8[0].placement.field_len, 1);
+    assert_eq!(res8[0].confidence, Confidence::High);
+    // Verify recovered algorithm computes exact checksum on unseen data
+    let unseen = [0xAA, 0x04, 0x99, 0x11];
+    assert_eq!(
+        compute(&res8[0].algorithm, &unseen, res8[0].placement.endian),
+        compute(&custom8, &unseen, Endianness::Big)
+    );
+
+    // Custom CRC-16 (not in standard catalog): poly=0x5935, init=0xFFFF, reflected, xor_out=0x1337
+    let custom16 = ChecksumAlgorithm::Crc16(Crc16Params {
+        name: "SECRET-16".to_string(),
+        poly: 0x5935,
+        init: 0xFFFF,
+        ref_in: true,
+        ref_out: true,
+        xor_out: 0x1337,
+    });
+    let pkts16: Vec<Vec<u8>> = [0x01_u8, 0x22, 0x55, 0x89, 0xF0]
+        .into_iter()
+        .map(|v| {
+            let mut p = vec![0x55, 0xAA, 0x09, v, v ^ 0x5A];
+            let c = compute(&custom16, &p, Endianness::Little);
+            p.extend(c);
+            p
+        })
+        .collect();
+    let refs16: Vec<&[u8]> = pkts16.iter().map(Vec::as_slice).collect();
+    let res16 = solve_checksum(&refs16);
+    assert!(!res16.is_empty(), "must recover custom CRC-16 polynomial");
+    assert_eq!(res16[0].placement.field_len, 2);
+    assert_eq!(res16[0].confidence, Confidence::High);
+    let unseen16 = [0x55, 0xAA, 0x09, 0x42, 0x18];
+    assert_eq!(
+        compute(&res16[0].algorithm, &unseen16, res16[0].placement.endian),
+        compute(&custom16, &unseen16, Endianness::Little)
+    );
+}
