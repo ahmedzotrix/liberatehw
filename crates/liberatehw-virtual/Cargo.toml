@@ -1,0 +1,23 @@
+[package]
+name = "liberatehw-virtual"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Realistic simulated proprietary hardware devices and generic .hwspec-driven Virtual Hardware Twin (.hwtwin) runtime with Chaos injection"
+
+[dependencies]
+async-trait = { workspace = true }
+hex = { workspace = true }
+liberatehw-capture = { workspace = true }
+liberatehw-checksum = { workspace = true }
+liberatehw-spec = { workspace = true }
+liberatehw-transport = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

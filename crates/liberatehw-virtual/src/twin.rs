@@ -1,0 +1,269 @@
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use liberatehw_capture::{CaptureSession, CapturedPacket, Direction};
+use liberatehw_spec::validate::decode_clean_hex;
+use liberatehw_spec::{FieldValue, HwSpec, TransportKind, decode_command, encode_telemetry};
+use serde::{Deserialize, Serialize};
+use tokio::net::UdpSocket;
+use tokio::sync::{Mutex, oneshot};
+
+use crate::VirtualDevice;
+use crate::chaos::{ChaosEngine, ChaosProfile};
+
+/// Live statistics tracked by a running [`SpecTwinRuntime`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwinMetrics {
+    pub rx_packets: u64,
+    pub valid_commands: u64,
+    pub rejected_packets: u64,
+    pub dropped_by_chaos: u64,
+    pub corrupted_by_chaos: u64,
+    pub handshake_completed: bool,
+}
+
+/// Generic stateful Virtual Hardware Twin (`.hwtwin`) driven by ANY valid [`HwSpec`].
+pub struct SpecTwinRuntime {
+    spec: HwSpec,
+    handshake_index: usize,
+    state: BTreeMap<String, FieldValue>,
+    chaos: ChaosEngine,
+    metrics: TwinMetrics,
+    telemetry_seq: usize,
+}
+
+impl SpecTwinRuntime {
+    #[must_use]
+    pub fn from_spec(spec: HwSpec, chaos: ChaosProfile) -> Self {
+        let mut state = BTreeMap::new();
+        for cmd in &spec.commands {
+            for field in &cmd.fields {
+                if let Some(def) = &field.default_value {
+                    state.insert(field.name.clone(), def.clone());
+                }
+            }
+        }
+        let handshake_completed = spec.handshake.is_empty();
+        Self {
+            spec,
+            handshake_index: 0,
+            state,
+            chaos: ChaosEngine::new(chaos),
+            metrics: TwinMetrics {
+                handshake_completed,
+                ..Default::default()
+            },
+            telemetry_seq: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn spec(&self) -> &HwSpec {
+        &self.spec
+    }
+
+    #[must_use]
+    pub fn metrics(&self) -> &TwinMetrics {
+        &self.metrics
+    }
+
+    #[must_use]
+    pub fn state(&self) -> &BTreeMap<String, FieldValue> {
+        &self.state
+    }
+
+    pub fn set_state_value(&mut self, key: impl Into<String>, value: FieldValue) {
+        self.state.insert(key.into(), value);
+    }
+
+    pub fn update_chaos(&mut self, profile: ChaosProfile) {
+        self.chaos = ChaosEngine::new(profile);
+    }
+}
+
+impl VirtualDevice for SpecTwinRuntime {
+    fn id(&self) -> &str {
+        &self.spec.device.id
+    }
+
+    fn name(&self) -> &str {
+        &self.spec.device.name
+    }
+
+    fn description(&self) -> &str {
+        &self.spec.device.description
+    }
+
+    fn transport(&self) -> TransportKind {
+        self.spec.device.transport
+    }
+
+    fn handle_tx(&mut self, _endpoint: &str, payload: &[u8]) -> Option<Vec<u8>> {
+        self.metrics.rx_packets += 1;
+
+        if self.chaos.should_drop() {
+            self.metrics.dropped_by_chaos += 1;
+            return None;
+        }
+
+        // Check expected handshake progression first.
+        if self.handshake_index < self.spec.handshake.len() {
+            let step = &self.spec.handshake[self.handshake_index];
+            if decode_clean_hex(&step.tx_hex).is_some_and(|expected| expected == payload) {
+                self.handshake_index += 1;
+                if self.handshake_index >= self.spec.handshake.len() {
+                    self.metrics.handshake_completed = true;
+                }
+                let mut reply = step
+                    .expected_rx_prefix_hex
+                    .as_deref()
+                    .and_then(decode_clean_hex)
+                    .unwrap_or_else(|| vec![0x00]);
+                if self.chaos.maybe_corrupt_reply(&mut reply) {
+                    self.metrics.corrupted_by_chaos += 1;
+                }
+                return Some(reply);
+            }
+            // Reject commands prior to completing mandatory handshake.
+            self.metrics.rejected_packets += 1;
+            return Some(vec![0xFF, 0x01]);
+        }
+
+        // Match against declared commands (checking frame length, constant mask, and checksum).
+        for cmd in &self.spec.commands {
+            if payload.len() != cmd.frame_len {
+                continue;
+            }
+            if let Some(template) = decode_clean_hex(&cmd.template_hex) {
+                let constants_ok = cmd.constant_mask.iter().enumerate().all(|(i, &is_const)| {
+                    !is_const || template.get(i) == payload.get(i)
+                });
+                if !constants_ok {
+                    continue;
+                }
+            }
+
+            if let Ok(decoded_fields) = decode_command(&self.spec, &cmd.id, payload) {
+                for (k, v) in decoded_fields {
+                    self.state.insert(k, v);
+                }
+                self.metrics.valid_commands += 1;
+                let mut reply = cmd
+                    .expected_ack_prefix_hex
+                    .as_deref()
+                    .and_then(decode_clean_hex)
+                    .unwrap_or_else(|| vec![0x00]);
+                if self.chaos.maybe_corrupt_reply(&mut reply) {
+                    self.metrics.corrupted_by_chaos += 1;
+                }
+                return Some(reply);
+            }
+        }
+
+        self.metrics.rejected_packets += 1;
+        Some(vec![0xFF, 0x02])
+    }
+
+    fn emit_telemetry(&mut self) -> Vec<CapturedPacket> {
+        let mut out = Vec::new();
+        for tel in &self.spec.telemetry {
+            let mut vals = BTreeMap::new();
+            for field in &tel.fields {
+                if let Some(v) = self.state.get(&field.name) {
+                    vals.insert(field.name.clone(), v.clone());
+                } else if let Some(def) = &field.default_value {
+                    vals.insert(field.name.clone(), def.clone());
+                } else {
+                    vals.insert(field.name.clone(), FieldValue::UInt(0));
+                }
+            }
+            if let Ok(frame) = encode_telemetry(&self.spec, &tel.id, &vals) {
+                self.telemetry_seq += 1;
+                out.push(CapturedPacket {
+                    seq: self.telemetry_seq,
+                    timestamp_us: self.telemetry_seq as u64 * 100_000,
+                    direction: Direction::DeviceToHost,
+                    endpoint: tel.endpoint.clone(),
+                    payload: frame,
+                    action: None,
+                });
+            }
+        }
+        out
+    }
+
+    fn state_snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "device_id": self.spec.device.id,
+            "metrics": self.metrics,
+            "state": self.state
+        })
+    }
+
+    fn run_vendor_guided_capture(&mut self) -> CaptureSession {
+        CaptureSession::new(
+            format!("twin-{}", self.spec.device.id),
+            self.spec.device.name.clone(),
+            self.spec.device.transport,
+        )
+    }
+}
+
+/// Handle to a running localhost UDP Virtual Hardware Twin server.
+pub struct TwinServerHandle {
+    pub local_addr: SocketAddr,
+    pub runtime: Arc<Mutex<SpecTwinRuntime>>,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+}
+
+impl TwinServerHandle {
+    pub fn stop(mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// Spawns a live UDP Virtual Hardware Twin server bound to `bind_addr` (use `127.0.0.1:0` for ephemeral port).
+pub async fn spawn_udp_twin(
+    bind_addr: SocketAddr,
+    spec: HwSpec,
+    chaos: ChaosProfile,
+) -> Result<TwinServerHandle, std::io::Error> {
+    let socket = UdpSocket::bind(bind_addr).await?;
+    let local_addr = socket.local_addr()?;
+    let latency_ms = chaos.latency_ms;
+    let runtime = Arc::new(Mutex::new(SpecTwinRuntime::from_spec(spec, chaos)));
+    let rt_clone = Arc::clone(&runtime);
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 2048];
+        loop {
+            tokio::select! {
+                _ = &mut shutdown_rx => break,
+                recv = socket.recv_from(&mut buf) => {
+                    let Ok((n, peer)) = recv else { break; };
+                    if latency_ms > 0 {
+                        tokio::time::sleep(Duration::from_millis(latency_ms)).await;
+                    }
+                    let reply = {
+                        let mut guard = rt_clone.lock().await;
+                        guard.handle_tx(&format!("udp:{}", local_addr.port()), &buf[..n])
+                    };
+                    if let Some(bytes) = reply {
+                        let _ = socket.send_to(&bytes, peer).await;
+                    }
+                }
+            }
+        }
+    });
+
+    Ok(TwinServerHandle {
+        local_addr,
+        runtime,
+        shutdown_tx: Some(shutdown_tx),
+    })
+}

@@ -1,0 +1,22 @@
+[package]
+name = "liberatehw-safety"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Zero-Brick anti-bricking safety guard, safe interpolation probe planner, and active protocol verifier"
+
+[dependencies]
+hex = { workspace = true }
+liberatehw-capture = { workspace = true }
+liberatehw-spec = { workspace = true }
+liberatehw-transport = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+liberatehw-checksum = { workspace = true }
+
+[lints]
+workspace = true
