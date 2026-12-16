@@ -1,0 +1,14 @@
+[package]
+name = "liberatehw-checksum"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic checksum and CRC catalog, evaluator, and automatic reverse-engineering solver"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
