@@ -1,0 +1,18 @@
+[package]
+name = "liberatehw-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Open community .hwspec device registry loader, validator, search index, and hardware VID/PID/BLE fingerprinter"
+
+[dependencies]
+liberatehw-spec = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.15"
+
+[lints]
+workspace = true

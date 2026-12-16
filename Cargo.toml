@@ -8,6 +8,8 @@ members = [
     "crates/liberatehw-transport",
     "crates/liberatehw-safety",
     "crates/liberatehw-virtual",
+    "crates/liberatehw-codegen",
+    "crates/liberatehw-registry",
 ]
 
 [workspace.package]
@@ -27,6 +29,7 @@ serde_yaml = "0.9"
 serial2 = "0.2"
 thiserror = "2.0"
 tokio = { version = "1.43", features = ["full"] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 liberatehw-checksum = { path = "crates/liberatehw-checksum" }
 liberatehw-spec = { path = "crates/liberatehw-spec" }

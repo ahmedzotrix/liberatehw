@@ -1,0 +1,19 @@
+[package]
+name = "liberatehw-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Multi-target .hwspec compiler: Python, TypeScript/WebBluetooth, Rust SDKs, Home Assistant MQTT Auto-Discovery, and Wireshark Lua dissectors"
+
+[dependencies]
+hex = { workspace = true }
+liberatehw-checksum = { workspace = true }
+liberatehw-spec = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+zip = { workspace = true }
+
+[lints]
+workspace = true
