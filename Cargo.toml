@@ -10,6 +10,7 @@ members = [
     "crates/liberatehw-virtual",
     "crates/liberatehw-codegen",
     "crates/liberatehw-registry",
+    "crates/liberatehw-cli",
 ]
 
 [workspace.package]
@@ -19,22 +20,35 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/liberatehw/liberatehw"
 
 [workspace.dependencies]
+anyhow = "1.0"
 async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
 hex = "0.4"
+mime_guess = "2.0"
 nusb = "0.1"
 rand = "0.8"
+rust-embed = "8.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"
 serial2 = "0.2"
 thiserror = "2.0"
 tokio = { version = "1.43", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors"] }
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 liberatehw-checksum = { path = "crates/liberatehw-checksum" }
 liberatehw-spec = { path = "crates/liberatehw-spec" }
 liberatehw-capture = { path = "crates/liberatehw-capture" }
+liberatehw-infer = { path = "crates/liberatehw-infer" }
 liberatehw-transport = { path = "crates/liberatehw-transport" }
+liberatehw-safety = { path = "crates/liberatehw-safety" }
+liberatehw-virtual = { path = "crates/liberatehw-virtual" }
+liberatehw-codegen = { path = "crates/liberatehw-codegen" }
+liberatehw-registry = { path = "crates/liberatehw-registry" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
